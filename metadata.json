@@ -1,0 +1,6 @@
+{
+  "name": "Facet",
+  "description": "Precision 3D Rubik's cube solver, speedcubing timer, interactive play studio, full OLL/PLL library, and 3D finger trick trainer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
