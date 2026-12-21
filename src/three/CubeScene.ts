@@ -163,12 +163,18 @@ interface BlastPieceState {
   shadowMesh: THREE.Mesh;
   rebuildStartPos?: THREE.Vector3;
   rebuildStartQuat?: THREE.Quaternion;
+  rebuildStartScale?: number;
 }
 
 interface ConfettiParticle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
   angVel: THREE.Vector3;
+  baseScale: THREE.Vector3;
+  drag: number;
+  wobblePhase: number;
+  wobbleFreq: number;
+  wobbleAmp: number;
   life: number;
   maxLife: number;
 }
@@ -296,7 +302,7 @@ export class CubeScene {
   // Party Popper Confetti Burst state
   private confettiGroup = new THREE.Group();
   private confettiParticles: ConfettiParticle[] = [];
-  private confettiGeo!: THREE.PlaneGeometry;
+  private confettiGeos: THREE.BufferGeometry[] = [];
   private confettiMats: THREE.MeshBasicMaterial[] = [];
 
   // Subtle idle breathing float when solved / idle
@@ -812,9 +818,23 @@ export class CubeScene {
     this.blastGuideLine.visible = false;
     this.disposables.push(this.blastGuideGeo, this.blastGuideMat);
 
-    // Confetti particles geometry & materials
-    this.confettiGeo = new THREE.PlaneGeometry(0.12, 0.22);
-    const confColors = [0xef4444, 0xf59e0b, 0x22c55e, 0x3b82f6, 0xec4899, 0xa855f7, 0xeab308];
+    // Varied confetti geometries: classic flake, slim ribbon, crisp diamond foil
+    const flakeGeo = new THREE.PlaneGeometry(0.11, 0.17);
+    const ribbonGeo = new THREE.PlaneGeometry(0.055, 0.34);
+    const diamondGeo = new THREE.CircleGeometry(0.085, 4);
+    this.confettiGeos = [flakeGeo, ribbonGeo, diamondGeo];
+    const confColors = [
+      0xf59e0b, // gold
+      0xfbbf24, // champagne gold
+      0xfef3c7, // foil highlight
+      0xe2e8f0, // silver
+      0xef4444, // cube red
+      0x22c55e, // cube green
+      0x2563eb, // cube blue
+      0xf97316, // cube orange
+      0xec4899, // festive pink
+      0x8b5cf6, // violet
+    ];
     for (const col of confColors) {
       const mat = new THREE.MeshBasicMaterial({
         color: col,
@@ -824,7 +844,7 @@ export class CubeScene {
       this.confettiMats.push(mat);
       this.disposables.push(mat);
     }
-    this.disposables.push(this.confettiGeo);
+    this.disposables.push(flakeGeo, ribbonGeo, diamondGeo);
     this.confettiGroup.visible = false;
   }
 
@@ -835,32 +855,50 @@ export class CubeScene {
     }
     this.confettiParticles = [];
 
-    const count = 120;
+    const count = 110;
     for (let i = 0; i < count; i++) {
-      const mat = this.confettiMats[i % this.confettiMats.length];
-      const mesh = new THREE.Mesh(this.confettiGeo, mat);
+      const mat = this.confettiMats[Math.floor(Math.random() * this.confettiMats.length)];
+      const geo = this.confettiGeos[i % this.confettiGeos.length];
+      const mesh = new THREE.Mesh(geo, mat);
 
-      const phi = Math.random() * Math.PI * 2;
-      const theta = Math.random() * Math.PI * 0.45;
-      const speed = THREE.MathUtils.lerp(4.5, 9.8, Math.random());
+      // Shoot from two clean angled flanks around the cube (left & right popper cannons)
+      const side = i % 2 === 0 ? -1 : 1;
+      const startX = side * THREE.MathUtils.lerp(1.4, 2.0, Math.random());
+      const startY = THREE.MathUtils.lerp(-0.9, -0.2, Math.random());
+      const startZ = THREE.MathUtils.lerp(-0.6, 0.8, Math.random());
+      mesh.position.set(startX, startY, startZ);
+      mesh.rotation.set(
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2,
+        Math.random() * Math.PI * 2
+      );
 
-      const vx = Math.sin(theta) * Math.cos(phi) * speed;
-      const vy = Math.cos(theta) * speed * 1.3 + 3.5;
-      const vz = Math.sin(theta) * Math.sin(phi) * speed;
+      const speed = THREE.MathUtils.lerp(6.5, 11.8, Math.random());
+      const upwardBias = THREE.MathUtils.lerp(0.68, 0.96, Math.random());
+      const inwardX = -side * THREE.MathUtils.lerp(0.18, 0.58, Math.random()) * speed;
+      const vy = upwardBias * speed;
+      const vz = (Math.random() - 0.5) * 4.4;
 
-      mesh.position.set(0, 0.4, 0);
+      const s = THREE.MathUtils.lerp(0.68, 1.32, Math.random());
+      const baseScale = new THREE.Vector3(s, s, s);
+      mesh.scale.copy(baseScale);
       this.confettiGroup.add(mesh);
 
       this.confettiParticles.push({
         mesh,
-        vel: new THREE.Vector3(vx, vy, vz),
+        vel: new THREE.Vector3(inwardX, vy, vz),
         angVel: new THREE.Vector3(
-          (Math.random() - 0.5) * 16,
-          (Math.random() - 0.5) * 16,
-          (Math.random() - 0.5) * 16
+          (Math.random() - 0.5) * 12,
+          (Math.random() - 0.5) * 10,
+          (Math.random() - 0.5) * 12
         ),
+        baseScale,
+        drag: THREE.MathUtils.lerp(1.75, 2.55, Math.random()),
+        wobblePhase: Math.random() * Math.PI * 2,
+        wobbleFreq: THREE.MathUtils.lerp(3.5, 7.0, Math.random()),
+        wobbleAmp: THREE.MathUtils.lerp(0.8, 2.1, Math.random()),
         life: 0,
-        maxLife: THREE.MathUtils.lerp(1.8, 2.8, Math.random()),
+        maxLife: THREE.MathUtils.lerp(1.9, 3.0, Math.random()),
       });
     }
   }
@@ -946,14 +984,112 @@ export class CubeScene {
     this.fingerGuideGroup.add(ring);
   }
 
+  /**
+   * Snap an arbitrary quaternion to the nearest exact right-handed 90° SO(3) orientation.
+   * Unlike element-wise Matrix4 rounding, selecting mutually orthogonal dominant axes
+   * guarantees determinant +1 and can never produce sheared, degenerate, or crooked cubies.
+   */
+  private snapQuaternionToGrid(q: THREE.Quaternion, target: THREE.Quaternion = new THREE.Quaternion()): THREE.Quaternion {
+    const m = new THREE.Matrix4().makeRotationFromQuaternion(q);
+    const xAxis = new THREE.Vector3();
+    const yAxis = new THREE.Vector3();
+    const zAxis = new THREE.Vector3();
+    m.extractBasis(xAxis, yAxis, zAxis);
+
+    const axes = [
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
+    ];
+
+    // Pick closest cardinal axis for local X
+    let bestX = axes[0];
+    let bestXDot = -Infinity;
+    for (const a of axes) {
+      const d = xAxis.dot(a);
+      if (d > bestXDot) {
+        bestXDot = d;
+        bestX = a;
+      }
+    }
+
+    // Pick closest orthogonal cardinal axis for local Y
+    let bestY = axes[2];
+    let bestYDot = -Infinity;
+    for (const a of axes) {
+      if (Math.abs(a.dot(bestX)) > 0.1) continue;
+      const d = yAxis.dot(a);
+      if (d > bestYDot) {
+        bestYDot = d;
+        bestY = a;
+      }
+    }
+
+    // Derive Z via cross product so basis is strictly right-handed orthonormal
+    const bestZ = new THREE.Vector3().crossVectors(bestX, bestY);
+    m.makeBasis(bestX, bestY, bestZ);
+    return target.setFromRotationMatrix(m).normalize();
+  }
+
+  private snapCubieToGrid(c: CubieEntry, explicitQuat?: THREE.Quaternion) {
+    if (c.group.parent !== this.cubeRoot) {
+      this.cubeRoot.attach(c.group);
+    }
+    c.homePos.set(
+      THREE.MathUtils.clamp(Math.round(c.homePos.x), -1, 1),
+      THREE.MathUtils.clamp(Math.round(c.homePos.y), -1, 1),
+      THREE.MathUtils.clamp(Math.round(c.homePos.z), -1, 1)
+    );
+    c.group.position.copy(c.homePos).multiplyScalar(CELL);
+    this.snapQuaternionToGrid(explicitQuat ?? c.group.quaternion, c.group.quaternion);
+    c.group.scale.setScalar(1);
+    c.group.visible = true;
+  }
+
+  private cancelSliceDrag() {
+    if (this.draggingSlice) {
+      this.draggingSlice = false;
+      this.dragLockedAxis = null;
+      this.dragLockedMove = null;
+      this.dragLayerCubies = [];
+      this.dragAngle = 0;
+      this.controls.enabled = true;
+    }
+    // Revert pivotGroup to identity BEFORE moving children back so mid-drag angles are discarded cleanly
+    this.pivotGroup.rotation.set(0, 0, 0);
+    this.pivotGroup.quaternion.identity();
+    this.pivotGroup.updateMatrixWorld(true);
+    if (this.pivotGroup.children.length > 0) {
+      const children = [...this.pivotGroup.children];
+      for (const ch of children) {
+        this.cubeRoot.attach(ch);
+      }
+    }
+    for (const c of this.cubies) {
+      if (c.group.parent !== this.cubeRoot) {
+        this.cubeRoot.attach(c.group);
+      }
+    }
+  }
+
+  private ensureCanonicalGridPose() {
+    this.pivotGroup.rotation.set(0, 0, 0);
+    this.pivotGroup.quaternion.identity();
+    this.pivotGroup.updateMatrixWorld(true);
+    for (const c of this.cubies) {
+      // Trust authoritative c.homePos instead of re-rounding world position (prevents mid-tilt collisions)
+      this.snapCubieToGrid(c);
+    }
+  }
+
   private cancelDropIn() {
     if (!this.dropActive) return;
     this.dropActive = false;
     for (const entry of this.dropEntries) {
-      entry.cubie.group.visible = true;
-      entry.cubie.group.position.copy(entry.cubie.homePos).multiplyScalar(CELL);
-      entry.cubie.group.quaternion.copy(entry.targetQuat);
-      entry.cubie.group.scale.setScalar(1);
+      this.snapCubieToGrid(entry.cubie, entry.targetQuat);
     }
     this.dropEntries = [];
     this.spiderCore.visible = false;
@@ -971,10 +1107,7 @@ export class CubeScene {
 
     if (restoreVisible && wasActive) {
       for (const entry of this.liftEntries) {
-        entry.cubie.group.visible = true;
-        entry.cubie.group.position.copy(entry.cubie.homePos).multiplyScalar(CELL);
-        entry.cubie.group.quaternion.copy(entry.targetQuat);
-        entry.cubie.group.scale.setScalar(1);
+        this.snapCubieToGrid(entry.cubie, entry.targetQuat);
       }
       const sm = this.shadowMesh.material as THREE.MeshBasicMaterial;
       sm.opacity = this.theme === 'obsidian' ? 0.58 : 0.36;
@@ -1009,15 +1142,22 @@ export class CubeScene {
     this.blastGuideLine.visible = false;
     this.controls.enabled = true;
     this.cubeRoot.position.set(0, 0, 0);
+    this.pivotGroup.rotation.set(0, 0, 0);
+    this.pivotGroup.quaternion.identity();
 
     this.clearBlastPieceShadows();
 
     if (restorePoses) {
       for (const bp of this.blastPieces) {
-        bp.cubie.group.visible = true;
-        bp.cubie.group.position.copy(bp.cubie.homePos).multiplyScalar(CELL);
-        bp.cubie.group.quaternion.copy(bp.targetQuat);
-        bp.cubie.group.scale.setScalar(1);
+        if (bp.cubie.group.parent !== this.cubeRoot) {
+          this.cubeRoot.attach(bp.cubie.group);
+        }
+        bp.cubie.homePos.set(
+          THREE.MathUtils.clamp(Math.round(bp.targetPos.x / CELL), -1, 1),
+          THREE.MathUtils.clamp(Math.round(bp.targetPos.y / CELL), -1, 1),
+          THREE.MathUtils.clamp(Math.round(bp.targetPos.z / CELL), -1, 1)
+        );
+        this.snapCubieToGrid(bp.cubie, bp.targetQuat);
       }
     }
     this.blastPieces = [];
@@ -1035,15 +1175,11 @@ export class CubeScene {
     this.cancelLiftOut(true);
     this.cancelDropIn();
     this.finishActiveTurnImmediately();
+    this.cancelSliceDrag();
     this.moveQueue = [];
-    if (this.draggingSlice) {
-      this.draggingSlice = false;
-      this.dragLockedAxis = null;
-      this.dragLockedMove = null;
-      this.dragLayerCubies = [];
-      this.dragAngle = 0;
-      this.controls.enabled = true;
-    }
+    // CRITICAL: restore any previous blast/rebuild pose FIRST so targetQuat is never captured mid-tumble
+    this.exitBlastMode(true);
+    this.ensureCanonicalGridPose();
 
     this.clearBlastPieceShadows();
     this.blastActive = true;
@@ -1086,7 +1222,9 @@ export class CubeScene {
         this.cubeRoot.attach(c.group);
       }
       const targetPos = c.homePos.clone().multiplyScalar(CELL);
-      const targetQuat = c.group.quaternion.clone();
+      const targetQuat = this.snapQuaternionToGrid(c.group.quaternion);
+      c.group.quaternion.copy(targetQuat);
+      c.group.position.copy(targetPos);
       c.group.visible = true;
       c.group.scale.setScalar(1);
 
@@ -1137,7 +1275,7 @@ export class CubeScene {
   }
 
   public rebuildFromBlast() {
-    if (!this.blastActive || this.blastPieces.length === 0) return;
+    if (!this.blastActive || this.blastRebuilding || this.blastPieces.length === 0) return;
     this.blastDraggingPiece = null;
     this.blastSnapReady = false;
     this.blastGhostGroup.visible = false;
@@ -1148,8 +1286,13 @@ export class CubeScene {
 
     for (const bp of this.blastPieces) {
       if (!bp.placed) {
-        bp.rebuildStartPos = bp.pos.clone();
-        bp.rebuildStartQuat = bp.cubie.group.quaternion.clone();
+        bp.rebuildStartPos = bp.cubie.group.position.clone();
+        bp.rebuildStartQuat = bp.cubie.group.quaternion.clone().normalize();
+        bp.rebuildStartScale = bp.cubie.group.scale.x;
+        // Re-assert exact orthogonal target pose before slerping home
+        this.snapQuaternionToGrid(bp.targetQuat, bp.targetQuat);
+      } else {
+        this.snapCubieToGrid(bp.cubie, bp.targetQuat);
       }
     }
     cubeAudio.playRebuildSweep();
@@ -1166,6 +1309,8 @@ export class CubeScene {
     this.cancelLiftOut(true);
     this.cancelDropIn();
     this.finishActiveTurnImmediately();
+    this.cancelSliceDrag();
+    this.ensureCanonicalGridPose();
     this.moveQueue = [];
     this.dropActive = true;
     this.dropElapsed = 0;
@@ -1206,7 +1351,7 @@ export class CubeScene {
       const startTiltX = Math.sin(tiltSeed) * 0.34;
       const startTiltZ = Math.cos(tiltSeed * 1.3) * 0.34;
 
-      const targetQuat = c.group.quaternion.clone();
+      const targetQuat = this.snapQuaternionToGrid(c.group.quaternion);
 
       // Hide until it's this individual piece's turn to drop from above
       const targetPos = c.homePos.clone().multiplyScalar(CELL);
@@ -1236,15 +1381,9 @@ export class CubeScene {
     this.cancelLiftOut(true);
     this.cancelDropIn();
     this.finishActiveTurnImmediately();
+    this.cancelSliceDrag();
+    this.ensureCanonicalGridPose();
     this.moveQueue = [];
-    if (this.draggingSlice) {
-      this.draggingSlice = false;
-      this.dragLockedAxis = null;
-      this.dragLockedMove = null;
-      this.dragLayerCubies = [];
-      this.dragAngle = 0;
-      this.controls.enabled = true;
-    }
 
     this.liftActive = true;
     this.liftHoldingEmpty = false;
@@ -1286,7 +1425,7 @@ export class CubeScene {
       const tiltSeed = c.homePos.x * 2.7 + c.homePos.z * 3.1 + c.homePos.y * 1.9 + idx * 0.45;
       const startTiltX = Math.sin(tiltSeed) * 0.34;
       const startTiltZ = Math.cos(tiltSeed * 1.25) * 0.34;
-      const targetQuat = c.group.quaternion.clone();
+      const targetQuat = this.snapQuaternionToGrid(c.group.quaternion);
 
       c.group.visible = true;
       c.group.position.copy(c.homePos).multiplyScalar(CELL);
@@ -1313,18 +1452,8 @@ export class CubeScene {
     this.cancelLiftOut(false);
     this.cancelDropIn();
     this.finishActiveTurnImmediately();
+    this.cancelSliceDrag();
     this.moveQueue = [];
-    if (this.draggingSlice) {
-      this.draggingSlice = false;
-      this.dragLockedAxis = null;
-      this.dragLockedMove = null;
-      this.dragLayerCubies = [];
-      this.dragAngle = 0;
-      this.controls.enabled = true;
-    }
-
-    this.pivotGroup.rotation.set(0, 0, 0);
-    this.pivotGroup.quaternion.identity();
     this.spiderCore.visible = false;
 
     // Reset all cubies back to canonical build-time grid so st.localNormal aligns 100%
@@ -1550,24 +1679,14 @@ export class CubeScene {
       this.cubeRoot.attach(c.group);
       // Re-quantize home grid coordinate cleanly to eliminate floating-point drift
       c.homePos.set(
-        Math.round(c.group.position.x / CELL),
-        Math.round(c.group.position.y / CELL),
-        Math.round(c.group.position.z / CELL)
+        THREE.MathUtils.clamp(Math.round(c.group.position.x / CELL), -1, 1),
+        THREE.MathUtils.clamp(Math.round(c.group.position.y / CELL), -1, 1),
+        THREE.MathUtils.clamp(Math.round(c.group.position.z / CELL), -1, 1)
       );
-      c.group.position.copy(c.homePos).multiplyScalar(CELL);
-
-      // Snap quaternion cleanly to nearest 90° orthogonal orientation
-      const m = new THREE.Matrix4().makeRotationFromQuaternion(c.group.quaternion);
-      const e = m.elements;
-      for (let i = 0; i < 12; i++) {
-        if (i === 3 || i === 7 || i === 11) continue;
-        e[i] = Math.round(e[i]);
-      }
-      c.group.quaternion.setFromRotationMatrix(m).normalize();
-      c.group.scale.setScalar(1);
-      c.group.visible = true;
+      this.snapCubieToGrid(c);
     }
 
+    this.pivotGroup.rotation.set(0, 0, 0);
     this.pivotGroup.quaternion.identity();
   }
 
@@ -2097,17 +2216,24 @@ export class CubeScene {
         const p = Math.min(1, this.blastRebuildElapsed / 0.56);
         const eased = 1 - Math.pow(1 - p, 3);
         for (const bp of this.blastPieces) {
-          if (bp.placed) continue;
+          if (bp.placed) {
+            if (bp.snapPop > 0) {
+              bp.snapPop = Math.max(0, bp.snapPop - dt * 8);
+              bp.cubie.group.scale.setScalar(1 + bp.snapPop * 0.18);
+            }
+            continue;
+          }
           if (bp.rebuildStartPos && bp.rebuildStartQuat) {
             bp.cubie.group.position.lerpVectors(bp.rebuildStartPos, bp.targetPos, eased);
             bp.cubie.group.quaternion.slerpQuaternions(bp.rebuildStartQuat, bp.targetQuat, eased);
+            const startS = bp.rebuildStartScale ?? 1;
+            bp.cubie.group.scale.setScalar(THREE.MathUtils.lerp(startS, 1, eased));
             (bp.shadowMesh.material as THREE.MeshBasicMaterial).opacity = 0.45 * (1 - eased);
           }
           if (p >= 1) {
             bp.placed = true;
             bp.pos.copy(bp.targetPos);
-            bp.cubie.group.position.copy(bp.targetPos);
-            bp.cubie.group.quaternion.copy(bp.targetQuat);
+            this.snapCubieToGrid(bp.cubie, bp.targetQuat);
             bp.shadowMesh.visible = false;
           }
         }
@@ -2392,9 +2518,9 @@ export class CubeScene {
       this.spiderCore.visible = false;
     }
 
-    // Animate Confetti Particles if active
+    // Animate 3D Confetti Particles with air drag, fluttering drift, and smooth per-particle scale fade
     if (this.confettiGroup.visible && this.confettiParticles.length > 0) {
-      const GRAVITY = -14.0;
+      const GRAVITY = -5.8;
       let activeCount = 0;
       for (const cp of this.confettiParticles) {
         cp.life += dt;
@@ -2403,17 +2529,21 @@ export class CubeScene {
           continue;
         }
         activeCount++;
+        const damp = Math.exp(-cp.drag * dt);
+        cp.vel.multiplyScalar(damp);
         cp.vel.y += GRAVITY * dt;
-        cp.mesh.position.addScaledVector(cp.vel, dt);
+        cp.wobblePhase += cp.wobbleFreq * dt;
+
+        cp.mesh.position.x += (cp.vel.x + Math.sin(cp.wobblePhase) * cp.wobbleAmp) * dt;
+        cp.mesh.position.y += cp.vel.y * dt;
+        cp.mesh.position.z += (cp.vel.z + Math.cos(cp.wobblePhase * 0.8) * cp.wobbleAmp * 0.5) * dt;
         cp.mesh.rotation.x += cp.angVel.x * dt;
         cp.mesh.rotation.y += cp.angVel.y * dt;
         cp.mesh.rotation.z += cp.angVel.z * dt;
 
-        const remain = cp.maxLife - cp.life;
-        if (remain < 0.6) {
-          (cp.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, remain / 0.6);
-          (cp.mesh.material as THREE.MeshBasicMaterial).transparent = true;
-        }
+        const progress = cp.life / cp.maxLife;
+        const shrink = progress > 0.7 ? Math.max(0.01, 1 - (progress - 0.7) / 0.3) : 1;
+        cp.mesh.scale.copy(cp.baseScale).multiplyScalar(shrink);
       }
       if (activeCount === 0) {
         this.confettiGroup.visible = false;

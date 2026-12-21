@@ -1,5 +1,6 @@
 import { Check, Play, RotateCcw } from 'lucide-react';
-import { BEGINNER_GUIDE_STEPS, type GuideStep } from '../data/beginnerGuide';
+import type { GuideStep } from '../data/beginnerGuide';
+import { useFirebase } from '../lib/FirebaseContext';
 
 interface GuidePanelProps {
   activeStepIdx: number;
@@ -18,9 +19,10 @@ export function GuidePanel({
   onDemoStep,
   onResetDemo,
 }: GuidePanelProps) {
-  const step = BEGINNER_GUIDE_STEPS[activeStepIdx];
+  const { guideSteps } = useFirebase();
+  const step = guideSteps[activeStepIdx] ?? guideSteps[0];
   const isDone = completedSteps.includes(step.step);
-  const progressPct = Math.round((completedSteps.length / BEGINNER_GUIDE_STEPS.length) * 100);
+  const progressPct = Math.round((completedSteps.length / Math.max(1, guideSteps.length)) * 100);
 
   return (
     <aside className="clay-panel w-full flex-1 min-h-0 overflow-y-auto border-t lg:border-t-0 lg:border-l border-white/75 p-4 sm:p-5 flex flex-col gap-4 sm:gap-5 lg:w-[410px] lg:h-full lg:flex-none">
@@ -28,7 +30,7 @@ export function GuidePanel({
         <div className="flex items-baseline justify-between">
           <h2 className="font-display text-lg lg:text-xl font-bold text-[#1F2937]">Beginner Guide</h2>
           <span className="font-mono text-[12px] font-bold text-[#526179] tabular-nums">
-            {completedSteps.length}/{BEGINNER_GUIDE_STEPS.length} · {progressPct}%
+            {completedSteps.length}/{guideSteps.length} · {progressPct}%
           </span>
         </div>
         <div className="clay-inset h-3 rounded-full overflow-hidden mt-2.5 p-0.5">
@@ -41,7 +43,7 @@ export function GuidePanel({
 
       {/* Chapter selector list */}
       <div className="clay-inset p-2 flex flex-col gap-1.5">
-        {BEGINNER_GUIDE_STEPS.map((s, idx) => {
+        {guideSteps.map((s, idx) => {
           const active = idx === activeStepIdx;
           const done = completedSteps.includes(s.step);
           return (
@@ -75,7 +77,7 @@ export function GuidePanel({
       <div className="flex flex-col gap-4">
         <div className="clay-card p-4">
           <div className="text-[12px] text-[#B45A00] font-bold">
-            Step {step.step} of {BEGINNER_GUIDE_STEPS.length}
+            Step {step.step} of {guideSteps.length}
           </div>
           <h3 className="font-display text-xl font-bold text-[#1F2937] mt-0.5">{step.title}</h3>
           <p className="text-[13px] font-medium text-[#526179] mt-1">{step.goal}</p>

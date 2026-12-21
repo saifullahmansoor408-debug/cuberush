@@ -13,11 +13,11 @@ import {
 import { COLOR_HEX, type PaintedColor } from '../cube/types';
 import { parseAlgorithm } from '../cube/notation';
 import {
-  CUBE_PATTERNS,
   PATTERN_CATEGORIES,
   type CubePattern,
   type PatternCategory,
 } from '../data/patterns';
+import { useFirebase } from '../lib/FirebaseContext';
 
 const COLOR_LABEL: Record<PaintedColor, string> = {
   W: 'White',
@@ -59,13 +59,14 @@ interface PatternsGalleryProps {
  * Full-screen Pattern & World Flags browser (Screen 1 — no 3D cube rendered).
  */
 export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
+  const { patterns } = useFirebase();
   const [category, setCategory] = useState<'All' | PatternCategory>('All');
   const [region, setRegion] = useState<'All' | 'Asia' | 'Europe' | 'Americas' | 'Africa' | 'Oceania'>('All');
   const [query, setQuery] = useState('');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return CUBE_PATTERNS.filter((p) => {
+    return patterns.filter((p) => {
       if (category !== 'All' && p.category !== category) return false;
       if (category === 'Flags' && region !== 'All' && p.region !== region) return false;
       if (q) {
@@ -78,15 +79,15 @@ export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
       }
       return true;
     });
-  }, [category, region, query]);
+  }, [patterns, category, region, query]);
 
   const categoryCounts = useMemo(() => {
-    const map: Record<string, number> = { All: CUBE_PATTERNS.length };
-    for (const p of CUBE_PATTERNS) {
+    const map: Record<string, number> = { All: patterns.length };
+    for (const p of patterns) {
       map[p.category] = (map[p.category] ?? 0) + 1;
     }
     return map;
-  }, []);
+  }, [patterns]);
 
   return (
     <section className="w-full h-full flex flex-col bg-[#E7ECF5] overflow-hidden">
@@ -103,7 +104,7 @@ export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
               </p>
             </div>
             <span className="clay-card-active font-mono text-[12px] font-bold text-[#B45A00] px-3 py-1 rounded-2xl tabular-nums shrink-0">
-              {filtered.length} / {CUBE_PATTERNS.length}
+              {filtered.length} / {patterns.length}
             </span>
           </div>
 

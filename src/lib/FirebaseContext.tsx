@@ -1,0 +1,314 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import type { AlgCase } from '../cube/types';
+import { BEGINNER_GUIDE_STEPS, type GuideStep } from '../data/beginnerGuide';
+import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTricks';
+import { OLL_CASES } from '../data/ollCases';
+import { CUBE_PATTERNS, type CubePattern } from '../data/patterns';
+import { PLL_CASES } from '../data/pllCases';
+import { auth, googleProvider } from './firebase';
+import { subscribeCatalog } from './firebaseSync';
+
+export function formatAuthError(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+      return 'Incorrect email or password.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Try signing in.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/missing-password':
+      return 'Please enter your password.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      return 'Google sign-in was cancelled.';
+    case 'auth/popup-blocked':
+      return 'Popup was blocked by your browser. Please allow popups and try again.';
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+      return `Add "${host}" to Firebase Console → Authentication → Settings → Authorized domains to enable Google Sign-In here.`;
+    }
+    case 'auth/account-exists-with-different-credential':
+      return 'This email is already linked with another sign-in method.';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your internet connection.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
+    default:
+      return error instanceof Error ? error.message : 'Authentication failed. Please try again.';
+  }
+}
+
+export interface AuthResult {
+  ok: boolean;
+  error?: string;
+  notice?: string;
+}
+
+interface FirebaseContextValue {
+  authReady: boolean;
+  user: User | null;
+  emailVerified: boolean;
+  connected: boolean;
+  patterns: CubePattern[];
+  ollCases: AlgCase[];
+  pllCases: AlgCase[];
+  fingerTricks: FingerTrickLesson[];
+  guideSteps: GuideStep[];
+  syncError: string | null;
+  setSyncError: (msg: string | null) => void;
+  signInWithGoogle: () => Promise<AuthResult>;
+  signInWithEmail: (email: string, password: string) => Promise<AuthResult>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<AuthResult>;
+  resetPassword: (email: string) => Promise<AuthResult>;
+  resendVerificationEmail: () => Promise<AuthResult>;
+  refreshAuthUser: () => Promise<AuthResult>;
+  signOutUser: () => Promise<void>;
+}
+
+const FirebaseContext = createContext<FirebaseContextValue | null>(null);
+
+export function FirebaseProvider({ children }: { children: ReactNode }) {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [connected, setConnected] = useState(false);
+
+  // Instant bundled defaults, seamlessly overridden by live Firestore snapshots
+  const [patterns, setPatterns] = useState<CubePattern[]>(CUBE_PATTERNS);
+  const [algorithms, setAlgorithms] = useState<AlgCase[]>(() => [
+    ...OLL_CASES,
+    ...PLL_CASES,
+  ]);
+  const [fingerTricks, setFingerTricks] = useState<FingerTrickLesson[]>(
+    FINGER_TRICK_LESSONS
+  );
+  const [guideSteps, setGuideSteps] = useState<GuideStep[]>(BEGINNER_GUIDE_STEPS);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setEmailVerified(Boolean(nextUser?.emailVerified));
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const unsub = subscribeCatalog(
+      (patch) => {
+        if (patch.patterns && patch.patterns.length > 0) setPatterns(patch.patterns);
+        if (patch.algorithms && patch.algorithms.length > 0) setAlgorithms(patch.algorithms);
+        if (patch.fingerTricks && patch.fingerTricks.length > 0)
+          setFingerTricks(patch.fingerTricks);
+        if (patch.guideSteps && patch.guideSteps.length > 0) setGuideSteps(patch.guideSteps);
+      },
+      (isConnected, err) => {
+        setConnected(isConnected);
+        if (err && !isConnected) {
+          setSyncError(err);
+        }
+      }
+    );
+    return unsub;
+  }, []);
+
+  const signInWithGoogle = useCallback(async (): Promise<AuthResult> => {
+    setSyncError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      setUser(cred.user);
+      setEmailVerified(Boolean(cred.user.emailVerified));
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: formatAuthError(error) };
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(
+    async (email: string, password: string): Promise<AuthResult> => {
+      setSyncError(null);
+      try {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        setUser(cred.user);
+        setEmailVerified(Boolean(cred.user.emailVerified));
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: formatAuthError(error) };
+      }
+    },
+    []
+  );
+
+  const signUpWithEmail = useCallback(
+    async (name: string, email: string, password: string): Promise<AuthResult> => {
+      setSyncError(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const trimmedName = name.trim();
+        if (trimmedName) {
+          await updateProfile(cred.user, { displayName: trimmedName });
+        }
+        let verificationNotice = 'Account created! Please check your email to verify and enable cloud sync.';
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          verificationNotice = 'Account created! You can resend the verification email from your profile.';
+        }
+        setUser(auth.currentUser ?? cred.user);
+        setEmailVerified(Boolean(cred.user.emailVerified));
+        return { ok: true, notice: verificationNotice };
+      } catch (error) {
+        return { ok: false, error: formatAuthError(error) };
+      }
+    },
+    []
+  );
+
+  const resetPassword = useCallback(async (email: string): Promise<AuthResult> => {
+    const trimmed = email.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Enter your email address first to reset your password.' };
+    }
+    try {
+      await sendPasswordResetEmail(auth, trimmed);
+      return { ok: true, notice: 'Password reset link sent. Check your inbox.' };
+    } catch (error) {
+      return { ok: false, error: formatAuthError(error) };
+    }
+  }, []);
+
+  const resendVerificationEmail = useCallback(async (): Promise<AuthResult> => {
+    const current = auth.currentUser;
+    if (!current) return { ok: false, error: 'Not signed in.' };
+    try {
+      await sendEmailVerification(current);
+      return { ok: true, notice: 'Verification email sent! Check your inbox or spam folder.' };
+    } catch (error) {
+      return { ok: false, error: formatAuthError(error) };
+    }
+  }, []);
+
+  const refreshAuthUser = useCallback(async (): Promise<AuthResult> => {
+    const current = auth.currentUser;
+    if (!current) return { ok: false, error: 'Not signed in.' };
+    try {
+      await current.reload();
+      await current.getIdToken(true);
+      const updated = auth.currentUser ?? current;
+      setUser(updated);
+      setEmailVerified(Boolean(updated.emailVerified));
+      if (updated.emailVerified) {
+        return { ok: true, notice: 'Email verified! Your solves and progress are now syncing.' };
+      }
+      return {
+        ok: false,
+        error: 'Email is not verified yet. Click the link in your inbox, then try again.',
+      };
+    } catch (error) {
+      return { ok: false, error: formatAuthError(error) };
+    }
+  }, []);
+
+  const signOutUser = useCallback(async () => {
+    setSyncError(null);
+    try {
+      await signOut(auth);
+      setEmailVerified(false);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Sign-out failed.';
+      setSyncError(msg);
+    }
+  }, []);
+
+  const ollCases = useMemo(
+    () => algorithms.filter((c) => c.group === 'OLL'),
+    [algorithms]
+  );
+  const pllCases = useMemo(
+    () => algorithms.filter((c) => c.group === 'PLL'),
+    [algorithms]
+  );
+
+  const value = useMemo<FirebaseContextValue>(
+    () => ({
+      authReady,
+      user,
+      emailVerified,
+      connected,
+      patterns,
+      ollCases: ollCases.length > 0 ? ollCases : OLL_CASES,
+      pllCases: pllCases.length > 0 ? pllCases : PLL_CASES,
+      fingerTricks,
+      guideSteps,
+      syncError,
+      setSyncError,
+      signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      resetPassword,
+      resendVerificationEmail,
+      refreshAuthUser,
+      signOutUser,
+    }),
+    [
+      authReady,
+      user,
+      emailVerified,
+      connected,
+      patterns,
+      ollCases,
+      pllCases,
+      fingerTricks,
+      guideSteps,
+      syncError,
+      signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      resetPassword,
+      resendVerificationEmail,
+      refreshAuthUser,
+      signOutUser,
+    ]
+  );
+
+  return <FirebaseContext.Provider value={value}>{children}</FirebaseContext.Provider>;
+}
+
+export function useFirebase(): FirebaseContextValue {
+  const ctx = useContext(FirebaseContext);
+  if (!ctx) {
+    throw new Error('useFirebase must be used inside FirebaseProvider');
+  }
+  return ctx;
+}

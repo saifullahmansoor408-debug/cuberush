@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Play, Search, Star, Target, X } from 'lucide-react';
 import type { AlgCase } from '../cube/types';
-import { OLL_CASES, OLL_CATEGORIES } from '../data/ollCases';
-import { PLL_CASES, PLL_CATEGORIES } from '../data/pllCases';
+import { OLL_CATEGORIES } from '../data/ollCases';
+import { PLL_CATEGORIES } from '../data/pllCases';
+import { useFirebase } from '../lib/FirebaseContext';
 import { AlgDiagram2D } from './AlgDiagram2D';
 
 interface AlgorithmsViewProps {
@@ -22,6 +23,7 @@ export function AlgorithmsView({
   onWatchIn3D,
   onPracticeCase,
 }: AlgorithmsViewProps) {
+  const { ollCases, pllCases } = useFirebase();
   const [group, setGroup] = useState<'OLL' | 'PLL'>('OLL');
   const [category, setCategory] = useState('All');
   const [catMenuOpen, setCatMenuOpen] = useState(false);
@@ -30,7 +32,7 @@ export function AlgorithmsView({
   const [selected, setSelected] = useState<AlgCase | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
-  const sourceList = group === 'OLL' ? OLL_CASES : PLL_CASES;
+  const sourceList = group === 'OLL' ? ollCases : pllCases;
   const categories = group === 'OLL' ? OLL_CATEGORIES : PLL_CATEGORIES;
 
   const categoryCounts = useMemo(() => {

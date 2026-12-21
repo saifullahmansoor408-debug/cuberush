@@ -12,8 +12,7 @@ import {
 } from 'recharts';
 import { Download, Trash2 } from 'lucide-react';
 import type { SolveRecord } from '../cube/types';
-import { OLL_CASES } from '../data/ollCases';
-import { PLL_CASES } from '../data/pllCases';
+import { useFirebase } from '../lib/FirebaseContext';
 import {
   calculateAoN,
   effectiveTimeMs,
@@ -36,13 +35,14 @@ export function StatsView({
   onDeleteSolve,
   onClearSolves,
 }: StatsViewProps) {
+  const { ollCases, pllCases } = useFirebase();
   const bestSingle = getBestSingle(solves);
   const bestAo5 = getBestAoN(solves, 5);
   const bestAo12 = getBestAoN(solves, 12);
   const mean = getMean(solves);
 
-  const ollLearned = OLL_CASES.filter((c) => learnedIds.includes(c.id)).length;
-  const pllLearned = PLL_CASES.filter((c) => learnedIds.includes(c.id)).length;
+  const ollLearned = ollCases.filter((c) => learnedIds.includes(c.id)).length;
+  const pllLearned = pllCases.filter((c) => learnedIds.includes(c.id)).length;
 
   // Trend chart data (chronological order)
   const trendData = useMemo(() => {
@@ -165,13 +165,13 @@ export function StatsView({
             <div className="flex items-baseline justify-between mb-2.5">
               <span className="text-[14px] font-bold text-[#1F2937]">OLL Mastery</span>
               <span className="font-mono text-[13px] font-bold text-[#526179] tabular-nums">
-                {ollLearned} / {OLL_CASES.length} ({Math.round((ollLearned / OLL_CASES.length) * 100)}%)
+                {ollLearned} / {ollCases.length} ({Math.round((ollLearned / Math.max(1, ollCases.length)) * 100)}%)
               </span>
             </div>
             <div className="clay-inset h-3 rounded-full overflow-hidden p-0.5">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-300"
-                style={{ width: `${(ollLearned / OLL_CASES.length) * 100}%` }}
+                style={{ width: `${(ollLearned / Math.max(1, ollCases.length)) * 100}%` }}
               />
             </div>
           </div>
@@ -180,13 +180,13 @@ export function StatsView({
             <div className="flex items-baseline justify-between mb-2.5">
               <span className="text-[14px] font-bold text-[#1F2937]">PLL Mastery</span>
               <span className="font-mono text-[13px] font-bold text-[#526179] tabular-nums">
-                {pllLearned} / {PLL_CASES.length} ({Math.round((pllLearned / PLL_CASES.length) * 100)}%)
+                {pllLearned} / {pllCases.length} ({Math.round((pllLearned / Math.max(1, pllCases.length)) * 100)}%)
               </span>
             </div>
             <div className="clay-inset h-3 rounded-full overflow-hidden p-0.5">
               <div
                 className="h-full rounded-full bg-gradient-to-r from-[#4AE390] to-[#1FB869] transition-all duration-300"
-                style={{ width: `${(pllLearned / PLL_CASES.length) * 100}%` }}
+                style={{ width: `${(pllLearned / Math.max(1, pllCases.length)) * 100}%` }}
               />
             </div>
           </div>

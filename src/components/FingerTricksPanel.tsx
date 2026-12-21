@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Play, Repeat } from 'lucide-react';
-import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTricks';
+import type { FingerTrickLesson } from '../data/fingerTricks';
+import { useFirebase } from '../lib/FirebaseContext';
 
 interface FingerTricksPanelProps {
   activeLessonId: string;
@@ -18,7 +19,8 @@ export function FingerTricksPanel({
   onPerformMove,
   onPlayFullSequence,
 }: FingerTricksPanelProps) {
-  const lesson = FINGER_TRICK_LESSONS.find((l) => l.id === activeLessonId) ?? FINGER_TRICK_LESSONS[0];
+  const { fingerTricks } = useFirebase();
+  const lesson = fingerTricks.find((l) => l.id === activeLessonId) ?? fingerTricks[0];
   const step = lesson.steps[stepIdx] ?? lesson.steps[0];
 
   return (
@@ -32,7 +34,7 @@ export function FingerTricksPanel({
 
       {/* Lesson selector */}
       <div className="clay-inset p-2 flex flex-col gap-1.5 max-h-[245px] overflow-y-auto">
-        {FINGER_TRICK_LESSONS.map((l) => {
+        {fingerTricks.map((l) => {
           const active = l.id === lesson.id;
           return (
             <button

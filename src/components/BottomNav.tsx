@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   BarChart3,
   BookOpen,
@@ -36,12 +36,13 @@ const PAGE_2: NavItem[] = [
 
 interface AppHeaderProps {
   onSelectHome: () => void;
+  rightSlot?: ReactNode;
 }
 
-/** Minimal clean top brand bar — no sidebar toggle, no scramble button */
-export function AppHeader({ onSelectHome }: AppHeaderProps) {
+/** Minimal clean top brand bar with optional right-side profile control */
+export function AppHeader({ onSelectHome, rightSlot }: AppHeaderProps) {
   return (
-    <header className="clay-header h-[56px] shrink-0 flex items-center px-4 sm:px-6 z-30">
+    <header className="clay-header h-[56px] shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 z-30">
       <button
         type="button"
         onClick={onSelectHome}
@@ -58,6 +59,7 @@ export function AppHeader({ onSelectHome }: AppHeaderProps) {
           CubeRush
         </span>
       </button>
+      {rightSlot}
     </header>
   );
 }

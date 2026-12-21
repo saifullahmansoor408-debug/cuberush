@@ -307,9 +307,17 @@ function ensureWorker(): Promise<void> {
     return workerReadyPromise;
   }
 
-  solverWorker = new Worker(new URL('./solver.worker.ts', import.meta.url), {
-    type: 'module',
-  });
+  try {
+    solverWorker = new Worker(new URL('./solver.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+  } catch (err) {
+    solverWorker = null;
+    workerReadyPromise = null;
+    return Promise.reject(
+      err instanceof Error ? err : new Error('Solver worker could not be started.')
+    );
+  }
 
   workerReadyPromise = new Promise<void>((resolveReady, rejectReady) => {
     let settled = false;

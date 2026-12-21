@@ -1,0 +1,255 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'saifullahmansoor308@gmail.com';
+    }
+
+    function isValidColorCode(c) {
+      return c is string && c in ['W', 'Y', 'G', 'B', 'R', 'O'];
+    }
+
+    function isValidSideColors(sc) {
+      return sc is map
+        && sc.keys().hasAll(['U', 'D', 'L', 'R', 'B'])
+        && sc.keys().hasOnly(['U', 'D', 'L', 'R', 'B'])
+        && isValidColorCode(sc.U)
+        && isValidColorCode(sc.D)
+        && isValidColorCode(sc.L)
+        && isValidColorCode(sc.R)
+        && isValidColorCode(sc.B);
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidPattern(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'front', 'description', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.category is string && data.category in ['Flags', 'Classic', 'Geometric', 'Snakes', 'Letters', 'Icons']
+        && (!('region' in data) || (data.region is string && data.region in ['Asia', 'Europe', 'Americas', 'Africa', 'Oceania']))
+        && data.front is list && data.front.size() == 9 && isValidColorCode(data.front[0])
+        && (!('alg' in data) || (data.alg is string && data.alg.size() <= 300))
+        && (!('sideColors' in data) || isValidSideColors(data.sideColors))
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && data.order is number && data.order >= 0 && data.order <= 5000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAlgorithm(data) {
+      return data.keys().hasAll(['id', 'group', 'category', 'name', 'alg', 'description', 'recognition', 'fingerTrickTip', 'difficulty', 'probability', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'group', 'category', 'name', 'alg', 'altAlgs', 'description', 'recognition', 'fingerTrickTip', 'difficulty', 'probability', 'topMask', 'sideMask', 'pllArrows', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.group is string && data.group in ['OLL', 'PLL']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.alg is string && data.alg.size() >= 1 && data.alg.size() <= 300
+        && (!('altAlgs' in data) || (data.altAlgs is list && data.altAlgs.size() <= 10 && (data.altAlgs.size() == 0 || data.altAlgs[0] is string)))
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+        && data.recognition is string && data.recognition.size() >= 1 && data.recognition.size() <= 500
+        && data.fingerTrickTip is string && data.fingerTrickTip.size() >= 1 && data.fingerTrickTip.size() <= 500
+        && data.difficulty is string && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.probability is string && data.probability.size() >= 1 && data.probability.size() <= 40
+        && (!('topMask' in data) || (data.topMask is list && data.topMask.size() <= 9 && (data.topMask.size() == 0 || data.topMask[0] is number)))
+        && (!('sideMask' in data) || (data.sideMask is map && data.sideMask.keys().hasOnly(['front', 'right', 'back', 'left'])))
+        && (!('pllArrows' in data) || (data.pllArrows is list && data.pllArrows.size() <= 12 && (data.pllArrows.size() == 0 || data.pllArrows[0] is map)))
+        && data.order is number && data.order >= 0 && data.order <= 1000
+        && data.updatedAt == request.time;
+    }
+
+    function isValidFingerTrick(data) {
+      return data.keys().hasAll(['id', 'title', 'category', 'notation', 'difficulty', 'summary', 'whyItMatters', 'gripNote', 'steps', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'notation', 'difficulty', 'summary', 'whyItMatters', 'gripNote', 'steps', 'order', 'updatedAt'])
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.category is string && data.category in ['Fundamentals', 'Double Flicks', 'Slice & D', 'Triggers']
+        && data.notation is string && data.notation.size() >= 1 && data.notation.size() <= 60
+        && data.difficulty is string && data.difficulty in ['Beginner', 'Intermediate', 'Advanced']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.whyItMatters is string && data.whyItMatters.size() >= 1 && data.whyItMatters.size() <= 500
+        && data.gripNote is string && data.gripNote.size() >= 1 && data.gripNote.size() <= 500
+        && data.steps is list && data.steps.size() >= 1 && data.steps.size() <= 20 && data.steps[0] is map
+        && data.order is number && data.order >= 0 && data.order <= 200
+        && data.updatedAt == request.time;
+    }
+
+    function isValidGuideStep(data) {
+      return data.keys().hasAll(['step', 'title', 'subtitle', 'goal', 'summary', 'setupAlg', 'demoAlg', 'tips', 'updatedAt'])
+        && data.keys().hasOnly(['step', 'title', 'subtitle', 'goal', 'summary', 'setupAlg', 'demoAlg', 'tips', 'keyAlgorithm', 'updatedAt'])
+        && data.step is number && data.step >= 1 && data.step <= 50
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 180
+        && data.goal is string && data.goal.size() >= 1 && data.goal.size() <= 300
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000
+        && data.setupAlg is string && data.setupAlg.size() <= 300
+        && data.demoAlg is string && data.demoAlg.size() <= 300
+        && data.tips is list && data.tips.size() <= 12 && (data.tips.size() == 0 || data.tips[0] is string)
+        && (!('keyAlgorithm' in data) || (data.keyAlgorithm is map && data.keyAlgorithm.keys().hasAll(['name', 'alg', 'note']) && data.keyAlgorithm.keys().hasOnly(['name', 'alg', 'note'])))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidCatalogMeta(data) {
+      return data.keys().hasAll(['version', 'patternCount', 'algorithmCount', 'fingerTrickCount', 'guideStepCount', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['version', 'patternCount', 'algorithmCount', 'fingerTrickCount', 'guideStepCount', 'updatedBy', 'updatedAt'])
+        && data.version is number && data.version >= 1 && data.version <= 1000
+        && data.patternCount is number && data.patternCount >= 0 && data.patternCount <= 5000
+        && data.algorithmCount is number && data.algorithmCount >= 0 && data.algorithmCount <= 1000
+        && data.fingerTrickCount is number && data.fingerTrickCount >= 0 && data.fingerTrickCount <= 200
+        && data.guideStepCount is number && data.guideStepCount >= 0 && data.guideStepCount <= 50
+        && data.updatedBy is string && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPrefs(p) {
+      return p is map
+        && p.keys().hasAll(['finish', 'theme', 'speed', 'sound'])
+        && p.keys().hasOnly(['finish', 'theme', 'speed', 'sound'])
+        && p.finish is string && p.finish in ['uv-gloss', 'matte', 'carbon']
+        && p.theme is string && p.theme in ['obsidian', 'alabaster']
+        && p.speed is number && p.speed >= 0.2 && p.speed <= 3.0
+        && p.sound is bool;
+    }
+
+    function isValidUserProgress(data, userId) {
+      return data.keys().hasAll(['uid', 'learnedIds', 'favoriteIds', 'guideDone', 'prefs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'learnedIds', 'favoriteIds', 'guideDone', 'prefs', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == userId && data.uid == request.auth.uid
+        && data.learnedIds is list && data.learnedIds.size() <= 120 && (data.learnedIds.size() == 0 || data.learnedIds[0] is string)
+        && data.favoriteIds is list && data.favoriteIds.size() <= 120 && (data.favoriteIds.size() == 0 || data.favoriteIds[0] is string)
+        && data.guideDone is list && data.guideDone.size() <= 20 && (data.guideDone.size() == 0 || data.guideDone[0] is number)
+        && isValidPrefs(data.prefs)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidSolve(data, userId, solveId) {
+      return data.keys().hasAll(['id', 'ownerId', 'timeMs', 'penalty', 'scramble', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'timeMs', 'penalty', 'scramble', 'timestamp', 'comment', 'createdAt'])
+        && isValidId(data.id) && data.id == solveId
+        && isValidId(data.ownerId) && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.timeMs is number && data.timeMs >= 0 && data.timeMs <= 86400000
+        && data.penalty is string && data.penalty in ['none', '+2', 'DNF']
+        && data.scramble is string && data.scramble.size() <= 400
+        && data.timestamp is number && data.timestamp >= 0
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 200));
+    }
+
+    // ---- Startup connectivity probe (non-PII, read-only) ----
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // ---- Public catalog collections (no PII, live reads, verified admin writes) ----
+    match /patterns/{patternId} {
+      allow get: if isValidId(patternId);
+      allow list: if resource.data.order >= 0;
+      allow create: if isAdmin() && isValidId(patternId) && isValidPattern(incoming()) && incoming().id == patternId;
+      allow update: if isAdmin() && isValidId(patternId) && isValidPattern(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(patternId);
+    }
+
+    match /algorithms/{algId} {
+      allow get: if isValidId(algId);
+      allow list: if resource.data.order >= 0;
+      allow create: if isAdmin() && isValidId(algId) && isValidAlgorithm(incoming()) && incoming().id == algId;
+      allow update: if isAdmin() && isValidId(algId) && isValidAlgorithm(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['group', 'category', 'name', 'alg', 'altAlgs', 'description', 'recognition', 'fingerTrickTip', 'difficulty', 'probability', 'topMask', 'sideMask', 'pllArrows', 'order', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(algId);
+    }
+
+    match /finger_tricks/{lessonId} {
+      allow get: if isValidId(lessonId);
+      allow list: if resource.data.order >= 0;
+      allow create: if isAdmin() && isValidId(lessonId) && isValidFingerTrick(incoming()) && incoming().id == lessonId;
+      allow update: if isAdmin() && isValidId(lessonId) && isValidFingerTrick(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'notation', 'difficulty', 'summary', 'whyItMatters', 'gripNote', 'steps', 'order', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(lessonId);
+    }
+
+    match /guide_steps/{stepId} {
+      allow get: if isValidId(stepId);
+      allow list: if resource.data.step >= 1;
+      allow create: if isAdmin() && isValidId(stepId) && isValidGuideStep(incoming());
+      allow update: if isAdmin() && isValidId(stepId) && isValidGuideStep(incoming())
+        && incoming().step == existing().step
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'goal', 'summary', 'setupAlg', 'demoAlg', 'tips', 'keyAlgorithm', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(stepId);
+    }
+
+    match /catalog_meta/{metaId} {
+      allow get: if isValidId(metaId) && metaId == 'status';
+      allow list: if false;
+      allow create: if isAdmin() && isValidId(metaId) && metaId == 'status' && isValidCatalogMeta(incoming());
+      allow update: if isAdmin() && isValidId(metaId) && metaId == 'status' && isValidCatalogMeta(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['version', 'patternCount', 'algorithmCount', 'fingerTrickCount', 'guideStepCount', 'updatedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(metaId) && metaId == 'status';
+    }
+
+    // ---- Private user progress & solves ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProgress(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isOwner(userId)
+        && isValidUserProgress(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['learnedIds', 'favoriteIds', 'guideDone', 'prefs', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      match /solves/{solveId} {
+        allow get: if isValidId(userId) && isValidId(solveId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(userId) && isValidId(solveId) && isOwner(userId)
+          && isValidSolve(incoming(), userId, solveId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerified() && isValidId(userId) && isValidId(solveId) && isOwner(userId)
+          && isValidSolve(incoming(), userId, solveId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['timeMs', 'penalty', 'scramble', 'timestamp', 'comment']);
+        allow delete: if isVerified() && isValidId(userId) && isValidId(solveId) && isOwner(userId);
+      }
+    }
+  }
+}

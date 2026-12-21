@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "Pattern": {
+      "title": "Cube Pattern",
+      "description": "A 3x3 Rubik's cube pattern or world flag preset displayed in the Patterns gallery and 3D player.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Flags", "Classic", "Geometric", "Snakes", "Letters", "Icons"] },
+        "region": { "type": "string", "enum": ["Asia", "Europe", "Americas", "Africa", "Oceania"] },
+        "front": { "type": "array", "description": "Exactly 9 front-face sticker color codes." },
+        "alg": { "type": "string", "maxLength": 300 },
+        "sideColors": { "type": "object", "description": "Optional U/D/L/R/B color map for flag and icon presets." },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "front", "description", "order", "updatedAt"]
+    },
+    "Algorithm": {
+      "title": "Algorithm Case",
+      "description": "An OLL or PLL CFOP speedcubing algorithm case with 2D mask metadata.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "group": { "type": "string", "enum": ["OLL", "PLL"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "alg": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "altAlgs": { "type": "array" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "recognition": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "fingerTrickTip": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "probability": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "topMask": { "type": "array" },
+        "sideMask": { "type": "object" },
+        "pllArrows": { "type": "array" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "group", "category", "name", "alg", "description", "recognition", "fingerTrickTip", "difficulty", "probability", "order", "updatedAt"]
+    },
+    "FingerTrickLesson": {
+      "title": "Finger Trick Lesson",
+      "description": "Interactive 3D finger trick training lesson.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Fundamentals", "Double Flicks", "Slice & D", "Triggers"] },
+        "notation": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "whyItMatters": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "gripNote": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "steps": { "type": "array" },
+        "order": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "category", "notation", "difficulty", "summary", "whyItMatters", "gripNote", "steps", "order", "updatedAt"]
+    },
+    "GuideStep": {
+      "title": "Beginner Guide Step",
+      "description": "A step in the interactive 3D beginner layer-by-layer solving guide.",
+      "type": "object",
+      "properties": {
+        "step": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "goal": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "setupAlg": { "type": "string", "maxLength": 300 },
+        "demoAlg": { "type": "string", "maxLength": 300 },
+        "tips": { "type": "array" },
+        "keyAlgorithm": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["step", "title", "subtitle", "goal", "summary", "setupAlg", "demoAlg", "tips", "updatedAt"]
+    },
+    "CatalogMeta": {
+      "title": "Catalog Meta Status",
+      "description": "Tracks the seeded catalog version and counts so uploads run once cleanly.",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "patternCount": { "type": "number" },
+        "algorithmCount": { "type": "number" },
+        "fingerTrickCount": { "type": "number" },
+        "guideStepCount": { "type": "number" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["version", "patternCount", "algorithmCount", "fingerTrickCount", "guideStepCount", "updatedBy", "updatedAt"]
+    },
+    "UserProgress": {
+      "title": "User Progress",
+      "description": "Private per-user synced algorithm mastery, favorites, guide progress, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "learnedIds": { "type": "array" },
+        "favoriteIds": { "type": "array" },
+        "guideDone": { "type": "array" },
+        "prefs": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "learnedIds", "favoriteIds", "guideDone", "prefs", "createdAt", "updatedAt"]
+    },
+    "SolveRecord": {
+      "title": "Solve Record",
+      "description": "A single timed speedcubing solve belonging to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "timeMs": { "type": "number" },
+        "penalty": { "type": "string", "enum": ["none", "+2", "DNF"] },
+        "scramble": { "type": "string", "maxLength": 400 },
+        "timestamp": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "timeMs", "penalty", "scramble", "timestamp", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/patterns/{patternId}": {
+      "schema": { "$ref": "#/entities/Pattern" },
+      "description": "Public read, admin write catalog of all 221 cube patterns and world flags."
+    },
+    "/algorithms/{algId}": {
+      "schema": { "$ref": "#/entities/Algorithm" },
+      "description": "Public read, admin write catalog of all 78 OLL and PLL algorithm cases."
+    },
+    "/finger_tricks/{lessonId}": {
+      "schema": { "$ref": "#/entities/FingerTrickLesson" },
+      "description": "Public read, admin write catalog of interactive 3D finger trick lessons."
+    },
+    "/guide_steps/{stepId}": {
+      "schema": { "$ref": "#/entities/GuideStep" },
+      "description": "Public read, admin write catalog of beginner layer-by-layer guide steps."
+    },
+    "/catalog_meta/{metaId}": {
+      "schema": { "$ref": "#/entities/CatalogMeta" },
+      "description": "Catalog version and seeding status sentinel document."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProgress" },
+      "description": "Private owner-only progress, learned/favorite algorithms, guide completion, and preferences."
+    },
+    "/users/{userId}/solves/{solveId}": {
+      "schema": { "$ref": "#/entities/SolveRecord" },
+      "description": "Private owner-only subcollection of timed speedcubing solve records."
+    }
+  }
+}

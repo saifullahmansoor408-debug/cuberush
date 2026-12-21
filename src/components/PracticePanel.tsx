@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Eye, EyeOff, Play, RotateCcw, SkipForward, Star } from 'lucide-react';
 import type { AlgCase } from '../cube/types';
-import { OLL_CASES } from '../data/ollCases';
-import { PLL_CASES } from '../data/pllCases';
+import { useFirebase } from '../lib/FirebaseContext';
 import { formatTime } from '../lib/storage';
 import { AlgDiagram2D } from './AlgDiagram2D';
 
@@ -35,6 +34,7 @@ export function PracticePanel({
   onAnimateSolution,
   onResetCase,
 }: PracticePanelProps) {
+  const { ollCases, pllCases } = useFirebase();
   const [pool, setPool] = useState<DrillPool>('2-look');
   const [revealed, setRevealed] = useState(false);
   const [running, setRunning] = useState(false);
@@ -45,17 +45,17 @@ export function PracticePanel({
   const rafRef = useRef(0);
 
   const candidates = useMemo(() => {
-    const all = [...OLL_CASES, ...PLL_CASES];
-    if (pool === 'all-pll') return PLL_CASES;
-    if (pool === 'all-oll') return OLL_CASES;
+    const all = [...ollCases, ...pllCases];
+    if (pool === 'all-pll') return pllCases;
+    if (pool === 'all-oll') return ollCases;
     if (pool === '2-look') return all.filter((c) => TWO_LOOK_IDS.has(c.id));
     if (pool === 'favorites') {
       const f = all.filter((c) => favoriteIds.includes(c.id));
-      return f.length > 0 ? f : PLL_CASES;
+      return f.length > 0 ? f : pllCases;
     }
     const u = all.filter((c) => !learnedIds.includes(c.id));
     return u.length > 0 ? u : all;
-  }, [pool, favoriteIds, learnedIds]);
+  }, [ollCases, pllCases, pool, favoriteIds, learnedIds]);
 
   useEffect(() => {
     return () => cancelAnimationFrame(rafRef.current);

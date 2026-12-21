@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppHeader, BottomNav } from './components/BottomNav';
+import { ProfileButton } from './components/ProfileButton';
 import { CubeCanvas, type CubeCanvasHandle } from './components/CubeCanvas';
 import { FingerTricksPanel } from './components/FingerTricksPanel';
 import { GuidePanel } from './components/GuidePanel';
@@ -41,11 +42,20 @@ import type {
   StickerState,
   Vec3,
 } from './cube/types';
-import { BEGINNER_GUIDE_STEPS, type GuideStep } from './data/beginnerGuide';
-import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from './data/fingerTricks';
+import type { GuideStep } from './data/beginnerGuide';
+import type { FingerTrickLesson } from './data/fingerTricks';
 import { buildFlagStickers, type CubePattern } from './data/patterns';
 import { PLL_CASES } from './data/pllCases';
 import { cubeAudio } from './lib/audio';
+import { useFirebase } from './lib/FirebaseContext';
+import {
+  addSolveToCloud,
+  clearSolvesInCloud,
+  deleteSolveFromCloud,
+  ensureUserDoc,
+  subscribeUserCloud,
+  updateUserProgressInCloud,
+} from './lib/firebaseSync';
 import { formatRecordDuration, useCubeRecorder } from './lib/useCubeRecorder';
 import {
   loadFavoriteAlgs,
@@ -76,6 +86,23 @@ const KEY_TO_MOVE: Record<string, string> = {
 };
 
 export default function App() {
+  const {
+    authReady,
+    user,
+    emailVerified,
+    fingerTricks: liveFingerTricks,
+    guideSteps: liveGuideSteps,
+    syncError,
+    setSyncError,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    resetPassword,
+    resendVerificationEmail,
+    refreshAuthUser,
+    signOutUser,
+  } = useFirebase();
+
   const cubeRef = useRef<CubeCanvasHandle | null>(null);
   const [activeTab, setActiveTab] = useState<AppTab>('play');
   const activeTabRef = useRef<AppTab>(activeTab);
@@ -86,15 +113,6 @@ export default function App() {
   const demoTimerRef = useRef<number | null>(null);
   const blastTimerRef = useRef<number | null>(null);
   const popperRef = useRef<PartyPopperHandle | null>(null);
-  const prevBlastActiveRef = useRef(false);
-
-  useEffect(() => {
-    if (prevBlastActiveRef.current && !blastState.active && blastState.placed >= blastState.total) {
-      popperRef.current?.trigger();
-      cubeAudio.playPartyPopper();
-    }
-    prevBlastActiveRef.current = blastState.active;
-  }, [blastState]);
 
   const getCubeCanvas = useCallback(() => cubeRef.current?.getCanvas() ?? null, []);
   const handlePrepareRecording = useCallback(() => {
@@ -131,7 +149,7 @@ export default function App() {
   });
 
   // Studio display preferences persisted in localStorage
-  const [prefs] = useState(() => loadPrefs());
+  const [prefs, setPrefs] = useState(() => loadPrefs());
 
   // Sync audio flag
   useEffect(() => {
@@ -281,14 +299,87 @@ export default function App() {
   }, []);
 
   // Finger tricks state
-  const [activeTrickLessonId, setActiveTrickLessonId] = useState(FINGER_TRICK_LESSONS[0].id);
+  const [activeTrickLessonId, setActiveTrickLessonId] = useState(
+    () => liveFingerTricks[0]?.id ?? 'u-flick'
+  );
   const [trickStepIdx, setTrickStepIdx] = useState(0);
 
-  // Persist user progress
+  // Refs for one-time cloud bootstrap on sign-in
+  const solvesRef = useRef(solves);
+  const learnedIdsRef = useRef(learnedIds);
+  const favoriteIdsRef = useRef(favoriteIds);
+  const guideDoneRef = useRef(guideDone);
+  const prefsRef = useRef(prefs);
+  const cloudReadyUidRef = useRef<string | null>(null);
+  useEffect(() => { solvesRef.current = solves; }, [solves]);
+  useEffect(() => { learnedIdsRef.current = learnedIds; }, [learnedIds]);
+  useEffect(() => { favoriteIdsRef.current = favoriteIds; }, [favoriteIds]);
+  useEffect(() => { guideDoneRef.current = guideDone; }, [guideDone]);
+  useEffect(() => { prefsRef.current = prefs; }, [prefs]);
+
+  // Persist user progress locally
   useEffect(() => saveSolves(solves), [solves]);
   useEffect(() => saveLearnedAlgs(learnedIds), [learnedIds]);
   useEffect(() => saveFavoriteAlgs(favoriteIds), [favoriteIds]);
   useEffect(() => saveGuideDone(guideDone), [guideDone]);
+
+  // Realtime per-user Firestore cloud sync (gated on authReady + verified authenticated uid)
+  const signedInUid = user?.uid ?? null;
+  useEffect(() => {
+    if (!authReady || !signedInUid || !emailVerified) {
+      cloudReadyUidRef.current = null;
+      return;
+    }
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    (async () => {
+      try {
+        const created = await ensureUserDoc(signedInUid, {
+          learnedIds: learnedIdsRef.current,
+          favoriteIds: favoriteIdsRef.current,
+          guideDone: guideDoneRef.current,
+          prefs: prefsRef.current,
+        });
+        if (!active) return;
+
+        // If brand-new cloud profile has local solves, migrate them once into subcollection
+        if (created && solvesRef.current.length > 0) {
+          const toSeed = solvesRef.current.slice(0, 50);
+          for (const s of toSeed) {
+            await addSolveToCloud(signedInUid, s);
+          }
+        }
+        if (!active) return;
+
+        cloudReadyUidRef.current = signedInUid;
+        unsub = subscribeUserCloud(signedInUid, {
+          onProgress: (docData) => {
+            setLearnedIds(docData.learnedIds);
+            setFavoriteIds(docData.favoriteIds);
+            setGuideDone(docData.guideDone);
+            setPrefs(docData.prefs);
+          },
+          onSolves: (cloudSolves) => {
+            setSolves(cloudSolves);
+          },
+          onError: (msg) => {
+            setSyncError(msg);
+          },
+        });
+      } catch (err) {
+        if (active) {
+          setSyncError(err instanceof Error ? err.message : 'Cloud sync error.');
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      cloudReadyUidRef.current = null;
+      unsub?.();
+    };
+  }, [authReady, signedInUid, emailVerified, setSyncError]);
 
   // Play virtual stopwatch tick
   useEffect(() => {
@@ -331,13 +422,13 @@ export default function App() {
   useEffect(() => {
     if (activeTab === 'finger-tricks') {
       const lesson =
-        FINGER_TRICK_LESSONS.find((l) => l.id === activeTrickLessonId) ?? FINGER_TRICK_LESSONS[0];
+        liveFingerTricks.find((l) => l.id === activeTrickLessonId) ?? liveFingerTricks[0];
       const step = lesson.steps[trickStepIdx] ?? lesson.steps[0];
       cubeRef.current?.setFingerTrickGuide(step);
     } else {
       cubeRef.current?.setFingerTrickGuide(null);
     }
-  }, [activeTab, activeTrickLessonId, trickStepIdx]);
+  }, [activeTab, activeTrickLessonId, trickStepIdx, liveFingerTricks]);
 
   const getPatternStickers = useCallback((pattern: CubePattern): StickerState[] => {
     if (pattern.alg) {
@@ -440,6 +531,7 @@ export default function App() {
               setPatternPlaying(false);
               cubeAudio.playSolvedChord();
               cubeAudio.playPartyPopper();
+              popperRef.current?.trigger();
               cubeRef.current?.triggerConfettiBurst();
             }
           },
@@ -622,14 +714,14 @@ export default function App() {
         syncDisplayState(state, true);
         cubeRef.current?.setCameraPreset('iso');
       } else if (tab === 'guide') {
-        const step = BEGINNER_GUIDE_STEPS[guideIdx];
+        const step = liveGuideSteps[guideIdx] ?? liveGuideSteps[0];
         const state = step.setupAlg
           ? applyMovesToStickers(createSolvedStickers(), step.setupAlg)
           : createSolvedStickers();
         syncDisplayState(state, true);
       }
     },
-    [clearPatternTimer, syncDisplayState, practiceCase, guideIdx]
+    [clearPatternTimer, syncDisplayState, practiceCase, guideIdx, liveGuideSteps]
   );
 
   // Called whenever a 3D animated turn finishes (either via button, keyboard, or drag!)
@@ -667,20 +759,24 @@ export default function App() {
           playStartRef.current = null;
           setPlayTimerRunning(false);
           setPlayElapsedMs(finalMs);
-          setSolves((prev) => [
-            {
-              id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              timeMs: Math.max(10, finalMs),
-              penalty: 'none',
-              scramble: scrambleText || 'Free play solve',
-              timestamp: Date.now(),
-            },
-            ...prev,
-          ]);
+          const newSolve: SolveRecord = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            timeMs: Math.max(10, finalMs),
+            penalty: 'none',
+            scramble: scrambleText || 'Free play solve',
+            timestamp: Date.now(),
+          };
+          setSolves((prev) => [newSolve, ...prev]);
+          const uid = cloudReadyUidRef.current;
+          if (uid) {
+            void addSolveToCloud(uid, newSolve).catch((err) => {
+              setSyncError(err instanceof Error ? err.message : 'Failed to save solve.');
+            });
+          }
         }
       }
     },
-    [scrambleText]
+    [scrambleText, setSyncError]
   );
 
   const handleQueueEmpty = useCallback(() => {
@@ -913,6 +1009,7 @@ export default function App() {
             setSolverStickers(solverStickersRef.current);
             cubeAudio.playSolvedChord();
             cubeAudio.playPartyPopper();
+            popperRef.current?.trigger();
             cubeRef.current?.triggerConfettiBurst();
           }
         },
@@ -975,13 +1072,13 @@ export default function App() {
       clearPatternTimer();
       cubeRef.current?.clearQueue();
       setGuideIdx(idx);
-      const step = BEGINNER_GUIDE_STEPS[idx];
+      const step = liveGuideSteps[idx] ?? liveGuideSteps[0];
       const state = step.setupAlg
         ? applyMovesToStickers(createSolvedStickers(), step.setupAlg)
         : createSolvedStickers();
       syncDisplayState(state);
     },
-    [clearPatternTimer, syncDisplayState]
+    [clearPatternTimer, syncDisplayState, liveGuideSteps]
   );
 
   const handleDemoGuideStep = useCallback(
@@ -1111,9 +1208,19 @@ export default function App() {
 
   const toggleInList = (
     setter: React.Dispatch<React.SetStateAction<string[]>>,
+    field: 'learnedIds' | 'favoriteIds',
     id: string
   ) => {
-    setter((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    setter((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      const uid = cloudReadyUidRef.current;
+      if (uid) {
+        void updateUserProgressInCloud(uid, { [field]: next }).catch((err) => {
+          setSyncError(err instanceof Error ? err.message : 'Failed to sync progress.');
+        });
+      }
+      return next;
+    });
   };
 
   const show3DStage =
@@ -1144,7 +1251,28 @@ export default function App() {
 
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#E7ECF5] text-[#1F2937]">
-      <AppHeader onSelectHome={() => handleSelectTab('play')} />
+      <AppHeader
+        onSelectHome={() => handleSelectTab('play')}
+        rightSlot={
+          <ProfileButton
+            user={user}
+            authReady={authReady}
+            emailVerified={emailVerified}
+            solveCount={solves.length}
+            learnedCount={learnedIds.length}
+            favoriteCount={favoriteIds.length}
+            syncError={syncError}
+            onClearSyncError={() => setSyncError(null)}
+            onSignInWithGoogle={signInWithGoogle}
+            onSignInWithEmail={signInWithEmail}
+            onSignUpWithEmail={signUpWithEmail}
+            onResetPassword={resetPassword}
+            onResendVerification={resendVerificationEmail}
+            onRefreshUser={refreshAuthUser}
+            onSignOut={signOutUser}
+          />
+        }
+      />
 
       <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
           {/* Persistent live 3D Stage — stays mounted without tearing down WebGL */}
@@ -1170,7 +1298,6 @@ export default function App() {
               onBlastStateChange={setBlastState}
               onBlastComplete={() => {
                 popperRef.current?.trigger();
-                cubeAudio.playPartyPopper();
               }}
             />
 
@@ -1428,8 +1555,8 @@ export default function App() {
           <PracticePanel
             learnedIds={learnedIds}
             favoriteIds={favoriteIds}
-            onToggleLearned={(id) => toggleInList(setLearnedIds, id)}
-            onToggleFavorite={(id) => toggleInList(setFavoriteIds, id)}
+            onToggleLearned={(id) => toggleInList(setLearnedIds, 'learnedIds', id)}
+            onToggleFavorite={(id) => toggleInList(setFavoriteIds, 'favoriteIds', id)}
             activeCase={practiceCase}
             onLoadCase={loadAlgCaseOn3D}
             onAnimateSolution={(c) => {
@@ -1463,9 +1590,18 @@ export default function App() {
             onSelectStep={handleSelectGuideStep}
             completedSteps={guideDone}
             onToggleComplete={(stepNum) =>
-              setGuideDone((prev) =>
-                prev.includes(stepNum) ? prev.filter((x) => x !== stepNum) : [...prev, stepNum]
-              )
+              setGuideDone((prev) => {
+                const next = prev.includes(stepNum)
+                  ? prev.filter((x) => x !== stepNum)
+                  : [...prev, stepNum];
+                const uid = cloudReadyUidRef.current;
+                if (uid) {
+                  void updateUserProgressInCloud(uid, { guideDone: next }).catch((err) => {
+                    setSyncError(err instanceof Error ? err.message : 'Failed to sync guide.');
+                  });
+                }
+                return next;
+              })
             }
             onDemoStep={handleDemoGuideStep}
             onResetDemo={(step) => {
@@ -1484,8 +1620,8 @@ export default function App() {
           <AlgorithmsView
             learnedIds={learnedIds}
             favoriteIds={favoriteIds}
-            onToggleLearned={(id) => toggleInList(setLearnedIds, id)}
-            onToggleFavorite={(id) => toggleInList(setFavoriteIds, id)}
+            onToggleLearned={(id) => toggleInList(setLearnedIds, 'learnedIds', id)}
+            onToggleFavorite={(id) => toggleInList(setFavoriteIds, 'favoriteIds', id)}
             onWatchIn3D={handleWatchAlgIn3D}
             onPracticeCase={handleDrillAlgCase}
           />
@@ -1495,8 +1631,25 @@ export default function App() {
           <StatsView
             solves={solves}
             learnedIds={learnedIds}
-            onDeleteSolve={(id) => setSolves((prev) => prev.filter((s) => s.id !== id))}
-            onClearSolves={() => setSolves([])}
+            onDeleteSolve={(id) => {
+              setSolves((prev) => prev.filter((s) => s.id !== id));
+              const uid = cloudReadyUidRef.current;
+              if (uid) {
+                void deleteSolveFromCloud(uid, id).catch((err) => {
+                  setSyncError(err instanceof Error ? err.message : 'Failed to delete solve.');
+                });
+              }
+            }}
+            onClearSolves={() => {
+              const ids = solvesRef.current.map((s) => s.id);
+              setSolves([]);
+              const uid = cloudReadyUidRef.current;
+              if (uid) {
+                void clearSolvesInCloud(uid, ids).catch((err) => {
+                  setSyncError(err instanceof Error ? err.message : 'Failed to clear solves.');
+                });
+              }
+            }}
           />
         )}
       </main>
