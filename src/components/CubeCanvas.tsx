@@ -11,10 +11,11 @@ export interface CubeCanvasHandle {
   enqueueMoves: (moves: string[], opts?: { speedMult?: number; silent?: boolean }) => void;
   clearQueue: () => void;
   syncStickers: (stickers: StickerState[]) => void;
-  playDropIn: () => void;
+  playDropIn: (onComplete?: () => void) => void;
   playLiftOut: (onComplete?: () => void) => void;
   restoreAfterLiftOut: () => void;
   setRecordingMode: (active: boolean) => void;
+  setFullPreviewMode: (active: boolean) => void;
   setCameraPreset: (preset: 'iso' | 'front' | 'top' | 'back-left' | 'bottom') => void;
   setFingerTrickGuide: (step: FingerTrickStep | null) => void;
   triggerBlast: () => void;
@@ -28,6 +29,7 @@ interface CubeCanvasProps {
   theme: StudioTheme;
   speed: number;
   interactiveMode: 'play' | 'paint' | 'view';
+  fullPreview?: boolean;
   initialStickers: StickerState[];
   onMoveApplied?: (move: string) => void;
   onQueueEmpty?: () => void;
@@ -46,6 +48,7 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
       theme,
       speed,
       interactiveMode,
+      fullPreview = false,
       initialStickers,
       onMoveApplied,
       onQueueEmpty,
@@ -117,15 +120,20 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
       sceneRef.current?.setInteractiveMode(interactiveMode);
     }, [interactiveMode]);
 
+    useEffect(() => {
+      sceneRef.current?.setFullPreviewMode(fullPreview);
+    }, [fullPreview]);
+
     useImperativeHandle(ref, () => ({
       enqueueMove: (move, opts) => sceneRef.current?.enqueueMove(move, opts),
       enqueueMoves: (moves, opts) => sceneRef.current?.enqueueMoves(moves, opts),
       clearQueue: () => sceneRef.current?.clearQueue(),
       syncStickers: (stickers) => sceneRef.current?.syncStickers(stickers),
-      playDropIn: () => sceneRef.current?.playDropIn(),
+      playDropIn: (onComplete) => sceneRef.current?.playDropIn(onComplete),
       playLiftOut: (onComplete) => sceneRef.current?.playLiftOut(onComplete),
       restoreAfterLiftOut: () => sceneRef.current?.restoreAfterLiftOut(),
       setRecordingMode: (active) => sceneRef.current?.setRecordingMode(active),
+      setFullPreviewMode: (active) => sceneRef.current?.setFullPreviewMode(active),
       setCameraPreset: (preset) => sceneRef.current?.setCameraPreset(preset),
       setFingerTrickGuide: (step) => sceneRef.current?.setFingerTrickGuide(step),
       triggerBlast: () => sceneRef.current?.triggerBlast(),

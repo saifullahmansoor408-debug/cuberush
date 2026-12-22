@@ -4,10 +4,12 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Clapperboard,
   Gamepad2,
   GraduationCap,
   Grid3X3,
   Hand,
+  Link2,
   Sparkles,
   Target,
 } from 'lucide-react';
@@ -27,11 +29,18 @@ const PAGE_1: NavItem[] = [
   { id: 'practice', label: 'Practice', shortLabel: 'Practice', icon: Target },
 ];
 
-const PAGE_2: NavItem[] = [
+const PAGE_2_USER: NavItem[] = [
   { id: 'algorithms', label: 'OLL & PLL', shortLabel: 'Algs', icon: BookOpen },
   { id: 'finger-tricks', label: 'Finger Tricks', shortLabel: 'Tricks', icon: Hand },
   { id: 'guide', label: 'Guide', shortLabel: 'Guide', icon: GraduationCap },
   { id: 'stats', label: 'Stats', shortLabel: 'Stats', icon: BarChart3 },
+];
+
+const PAGE_2_ADMIN: NavItem[] = [
+  { id: 'algorithms', label: 'OLL & PLL', shortLabel: 'Algs', icon: BookOpen },
+  { id: 'create-video', label: 'Create Video', shortLabel: 'Studio', icon: Clapperboard },
+  { id: 'guide', label: 'Guide', shortLabel: 'Guide', icon: GraduationCap },
+  { id: 'connections', label: 'Connections', shortLabel: 'Links', icon: Link2 },
 ];
 
 interface AppHeaderProps {
@@ -52,7 +61,8 @@ export function AppHeader({ onSelectHome, rightSlot }: AppHeaderProps) {
         <img
           src={LOGO_URL}
           alt="CubeRush logo"
-          referrerPolicy="no-referrer"
+          loading="eager"
+          decoding="sync"
           className="w-7 h-7 rounded-lg object-contain shrink-0"
         />
         <span className="font-display text-[16.5px] font-bold tracking-tight text-[#1F2937]">
@@ -67,21 +77,24 @@ export function AppHeader({ onSelectHome, rightSlot }: AppHeaderProps) {
 interface BottomNavProps {
   activeTab: AppTab;
   onSelectTab: (tab: AppTab) => void;
+  isAdmin?: boolean;
 }
 
 /** Clean 5-slot claymorphic bottom navigation bar where the 5th slot ("More"/"Back") swaps the first 4 tabs */
-export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
+export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNavProps) {
+  const page2 = isAdmin ? PAGE_2_ADMIN : PAGE_2_USER;
+
   const [page, setPage] = useState<0 | 1>(() =>
-    PAGE_2.some((i) => i.id === activeTab) ? 1 : 0
+    page2.some((i) => i.id === activeTab) ? 1 : 0
   );
 
   // Automatically reveal the page containing the active tab if changed programmatically
   useEffect(() => {
     if (PAGE_1.some((i) => i.id === activeTab)) setPage(0);
-    else if (PAGE_2.some((i) => i.id === activeTab)) setPage(1);
-  }, [activeTab]);
+    else if (page2.some((i) => i.id === activeTab)) setPage(1);
+  }, [activeTab, page2]);
 
-  const items = page === 0 ? PAGE_1 : PAGE_2;
+  const items = page === 0 ? PAGE_1 : page2;
 
   return (
     <nav

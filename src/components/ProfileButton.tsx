@@ -60,6 +60,36 @@ function GoogleMark() {
   );
 }
 
+function BrandLogo() {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <svg className="w-7 h-7 shrink-0" viewBox="0 0 64 64" aria-hidden="true">
+        <polygon points="32,6 56,19 32,32 8,19" fill="#F8FAFC" stroke="#CBD5E1" strokeWidth="1.5" />
+        <polygon points="32,9 39,13 32,17 25,13" fill="#0EA5E9" />
+        <polygon points="22,14.5 29,18.5 22,22.5 15,18.5" fill="#EF4444" />
+        <polygon points="42,14.5 49,18.5 42,22.5 35,18.5" fill="#22C55E" />
+        <polygon points="32,20 39,24 32,28 25,24" fill="#F97316" />
+        <polygon points="8,21 31,34 31,58 8,45" fill="#EF4444" />
+        <polygon points="14,29 29,37 29,48 14,40" fill="#FFFFFF" />
+        <polygon points="33,34 56,21 56,45 33,58" fill="#2563EB" />
+      </svg>
+    );
+  }
+
+  return (
+    <img
+      src={LOGO_URL}
+      alt="CubeRush"
+      loading="eager"
+      decoding="sync"
+      onError={() => setFailed(true)}
+      className="w-7 h-7 rounded-md object-contain"
+    />
+  );
+}
+
 function getInitials(user: User): string {
   const source = user.displayName?.trim() || user.email?.trim() || 'U';
   const parts = source.split(/\s+/).filter(Boolean);
@@ -133,6 +163,11 @@ export function ProfileButton({
     if (busy) return;
     setOpen(false);
   };
+
+  useEffect(() => {
+    const pre = new Image();
+    pre.src = LOGO_URL;
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -442,12 +477,7 @@ export function ProfileButton({
                   {/* Compact horizontal brand header */}
                   <div className="flex items-center gap-3 pr-9">
                     <div className="w-10 h-10 rounded-xl bg-white shadow-[0_3px_10px_rgba(148,166,198,0.28)] flex items-center justify-center shrink-0">
-                      <img
-                        src={LOGO_URL}
-                        alt="CubeRush"
-                        referrerPolicy="no-referrer"
-                        className="w-7 h-7 rounded-md object-contain"
-                      />
+                      <BrandLogo />
                     </div>
                     <div className="min-w-0">
                       <h2 className="font-display text-[19px] font-bold text-[#1F2937] leading-tight">
@@ -648,7 +678,18 @@ export function ProfileButton({
                     {displayError && (
                       <div className="flex items-start gap-2 text-[11.5px] font-semibold text-[#B91C1C] bg-[#FEE2E2] border border-[#FCA5A5]/60 px-3 py-2 rounded-xl mb-2.5 leading-snug">
                         <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>{displayError}</span>
+                        <div className="flex-1 min-w-0">
+                          <span>{displayError}</span>
+                          {!isSignUp && displayError.includes('Sign Up') && (
+                            <button
+                              type="button"
+                              onClick={() => switchMode('signup')}
+                              className="ml-1.5 underline font-bold text-[#991B1B] hover:text-[#7F1D1D] cursor-pointer whitespace-nowrap"
+                            >
+                              Go to Sign Up →
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 

@@ -24,8 +24,39 @@ import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTric
 import { OLL_CASES } from '../data/ollCases';
 import { CUBE_PATTERNS, type CubePattern } from '../data/patterns';
 import { PLL_CASES } from '../data/pllCases';
-import { auth, googleProvider } from './firebase';
-import { subscribeCatalog } from './firebaseSync';
+import { auth, googleProvider, isAdminEmail } from './firebase';
+import { subscribeCatalog, type PatternCategoryDoc } from './firebaseSync';
+
+const AUTH_LAST_VISIT_KEY = 'cuberush_auth_last_visit';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days rolling window
+
+function touchSession(): void {
+  try {
+    window.localStorage.setItem(AUTH_LAST_VISIT_KEY, String(Date.now()));
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
+}
+
+function clearSession(): void {
+  try {
+    window.localStorage.removeItem(AUTH_LAST_VISIT_KEY);
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
+}
+
+function isSessionExpired(): boolean {
+  try {
+    const raw = window.localStorage.getItem(AUTH_LAST_VISIT_KEY);
+    if (!raw) return false;
+    const lastVisit = Number(raw);
+    if (!Number.isFinite(lastVisit) || lastVisit <= 0) return false;
+    return Date.now() - lastVisit > SESSION_TTL_MS;
+  } catch {
+    return false;
+  }
+}
 
 export function formatAuthError(error: unknown): string {
   const code =
@@ -36,10 +67,12 @@ export function formatAuthError(error: unknown): string {
   switch (code) {
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
-    case 'auth/invalid-credential':
     case 'auth/user-not-found':
+      return 'No account found with this email. Switch to Sign Up to create it first.';
     case 'auth/wrong-password':
-      return 'Incorrect email or password.';
+      return 'Incorrect password. Please try again or use Forgot?';
+    case 'auth/invalid-credential':
+      return 'Incorrect email or password. If this account is not created yet, switch to Sign Up first.';
     case 'auth/email-already-in-use':
       return 'An account with this email already exists. Try signing in.';
     case 'auth/weak-password':
@@ -78,8 +111,10 @@ interface FirebaseContextValue {
   authReady: boolean;
   user: User | null;
   emailVerified: boolean;
+  isAdmin: boolean;
   connected: boolean;
   patterns: CubePattern[];
+  customCategories: PatternCategoryDoc[];
   ollCases: AlgCase[];
   pllCases: AlgCase[];
   fingerTricks: FingerTrickLesson[];
@@ -105,6 +140,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   // Instant bundled defaults, seamlessly overridden by live Firestore snapshots
   const [patterns, setPatterns] = useState<CubePattern[]>(CUBE_PATTERNS);
+  const [customCategories, setCustomCategories] = useState<PatternCategoryDoc[]>([]);
   const [algorithms, setAlgorithms] = useState<AlgCase[]>(() => [
     ...OLL_CASES,
     ...PLL_CASES,
@@ -117,17 +153,51 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setEmailVerified(Boolean(nextUser?.emailVerified));
+      if (nextUser) {
+        if (isSessionExpired()) {
+          clearSession();
+          setUser(null);
+          setEmailVerified(false);
+          setAuthReady(true);
+          void signOut(auth).catch(() => {});
+          return;
+        }
+        // User visited while signed in -> reset the 30-day rolling cache timer
+        touchSession();
+        setUser(nextUser);
+        setEmailVerified(Boolean(nextUser.emailVerified));
+      } else {
+        clearSession();
+        setUser(null);
+        setEmailVerified(false);
+      }
       setAuthReady(true);
     });
-    return unsub;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const current = auth.currentUser;
+      if (!current) return;
+      if (isSessionExpired()) {
+        clearSession();
+        void signOut(auth).catch(() => {});
+      } else {
+        touchSession();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      unsub();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {
     const unsub = subscribeCatalog(
       (patch) => {
         if (patch.patterns && patch.patterns.length > 0) setPatterns(patch.patterns);
+        if (patch.categories) setCustomCategories(patch.categories);
         if (patch.algorithms && patch.algorithms.length > 0) setAlgorithms(patch.algorithms);
         if (patch.fingerTricks && patch.fingerTricks.length > 0)
           setFingerTricks(patch.fingerTricks);
@@ -147,6 +217,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setSyncError(null);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      touchSession();
       setUser(cred.user);
       setEmailVerified(Boolean(cred.user.emailVerified));
       return { ok: true };
@@ -160,6 +231,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       setSyncError(null);
       try {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        touchSession();
         setUser(cred.user);
         setEmailVerified(Boolean(cred.user.emailVerified));
         return { ok: true };
@@ -175,6 +247,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       setSyncError(null);
       try {
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        touchSession();
         const trimmedName = name.trim();
         if (trimmedName) {
           await updateProfile(cred.user, { displayName: trimmedName });
@@ -242,6 +315,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     setSyncError(null);
+    clearSession();
     try {
       await signOut(auth);
       setEmailVerified(false);
@@ -260,13 +334,17 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     [algorithms]
   );
 
+  const isAdmin = Boolean(user && emailVerified && isAdminEmail(user.email));
+
   const value = useMemo<FirebaseContextValue>(
     () => ({
       authReady,
       user,
       emailVerified,
+      isAdmin,
       connected,
       patterns,
+      customCategories,
       ollCases: ollCases.length > 0 ? ollCases : OLL_CASES,
       pllCases: pllCases.length > 0 ? pllCases : PLL_CASES,
       fingerTricks,
@@ -285,8 +363,10 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       authReady,
       user,
       emailVerified,
+      isAdmin,
       connected,
       patterns,
+      customCategories,
       ollCases,
       pllCases,
       fingerTricks,

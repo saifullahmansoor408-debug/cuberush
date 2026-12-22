@@ -147,6 +147,13 @@ export function useCubeRecorder({
     const rec = recorderRef.current;
     if (rec && rec.state !== 'inactive') {
       try {
+        if (rec.state === 'recording' && typeof rec.requestData === 'function') {
+          try {
+            rec.requestData();
+          } catch {
+            // ignore if browser disallows requestData right before stop
+          }
+        }
         rec.stop();
       } catch {
         stopOwnedTracks();
@@ -353,7 +360,7 @@ export function useCubeRecorder({
           settled = true;
           finalizeRecorderStop();
         };
-        outroFallbackRef.current = window.setTimeout(done, 4200);
+        outroFallbackRef.current = window.setTimeout(done, 12000);
         callbacksRef.current.onStartOutro(done);
       } else {
         finalizeRecorderStop();

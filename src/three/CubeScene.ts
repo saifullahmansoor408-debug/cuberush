@@ -251,6 +251,7 @@ export class CubeScene {
   private dropEntries: DropAnimEntry[] = [];
   private dropElapsed = 0;
   private dropSoundPlayed: Record<number, boolean> = {};
+  private dropOnComplete: (() => void) | null = null;
 
   // Piece-by-piece lift-out outro animation state
   private liftActive = false;
@@ -263,6 +264,9 @@ export class CubeScene {
 
   // HD recording mode flag
   private recordingMode = false;
+
+  // Full preview framing mode (pulls camera slightly back to leave room for edge triggers)
+  private fullPreviewMode = false;
 
   // Blast Explosion & Floor Drag-to-Rebuild Game state
   private blastActive = false;
@@ -1088,6 +1092,7 @@ export class CubeScene {
   private cancelDropIn() {
     if (!this.dropActive) return;
     this.dropActive = false;
+    this.dropOnComplete = null;
     for (const entry of this.dropEntries) {
       this.snapCubieToGrid(entry.cubie, entry.targetQuat);
     }
@@ -1304,7 +1309,7 @@ export class CubeScene {
   }
 
   /** Play crisp sequential piece-by-piece drop-in assembly: slow initial drops that speed up sequentially */
-  public playDropIn() {
+  public playDropIn(onComplete?: () => void) {
     this.exitBlastMode(true);
     this.cancelLiftOut(true);
     this.cancelDropIn();
@@ -1315,6 +1320,7 @@ export class CubeScene {
     this.dropActive = true;
     this.dropElapsed = 0;
     this.dropSoundPlayed = {};
+    this.dropOnComplete = onComplete ?? null;
     this.spiderCore.visible = false;
 
     // Strictly sequential single-piece order:
@@ -1416,12 +1422,13 @@ export class CubeScene {
     this.liftEntries = ordered.map((c, idx) => {
       const progress = idx / total;
       const delay = cumulativeDelay;
-      // Deliberate initial lifts accelerating smoothly into a snappy cascade
-      const duration = 0.42 - 0.22 * Math.pow(progress, 0.72);
-      const stepGap = 0.12 * (1 - 0.78 * Math.pow(progress, 0.75));
+      // Deliberate initial lifts accelerating smoothly while keeping final pieces clearly visible flying upward
+      const duration = 0.48 - 0.16 * Math.pow(progress, 0.72);
+      const stepGap = 0.12 * (1 - 0.72 * Math.pow(progress, 0.75));
       cumulativeDelay += stepGap;
 
-      const startYOffset = 6.4 + (idx % 3) * 0.45;
+      // Lift high enough so even the bottom center piece exits the top of frame cleanly on all aspect ratios
+      const startYOffset = 8.8 + (idx % 3) * 0.55;
       const tiltSeed = c.homePos.x * 2.7 + c.homePos.z * 3.1 + c.homePos.y * 1.9 + idx * 0.45;
       const startTiltX = Math.sin(tiltSeed) * 0.34;
       const startTiltZ = Math.cos(tiltSeed * 1.25) * 0.34;
@@ -1567,16 +1574,25 @@ export class CubeScene {
     this.interactiveMode = mode;
   }
 
+  public setFullPreviewMode(active: boolean) {
+    if (this.fullPreviewMode === active) return;
+    this.fullPreviewMode = active;
+    if (!this.blastActive && !this.draggingSlice && !this.blastDraggingPiece) {
+      this.setCameraPreset('iso');
+    }
+  }
+
   private getResponsiveDistMult(width: number, height: number): number {
     const aspect = width / Math.max(height, 1);
+    const previewMult = this.fullPreviewMode && !this.blastActive ? 1.28 : 1.0;
     // Pull camera smoothly back on narrow/short mobile containers so the entire cube stays framed
     if (aspect < 1.05) {
-      return THREE.MathUtils.clamp(1.06 + (1.05 - aspect) * 0.65, 1.06, 1.48);
+      return THREE.MathUtils.clamp(1.06 + (1.05 - aspect) * 0.65, 1.06, 1.48) * previewMult;
     }
     if (height < 360) {
-      return 1.24;
+      return 1.24 * previewMult;
     }
-    return 1.0;
+    return 1.0 * previewMult;
   }
 
   public setCameraPreset(preset: 'iso' | 'front' | 'top' | 'back-left' | 'bottom') {
@@ -2431,7 +2447,7 @@ export class CubeScene {
         this.liftHoldTimer = window.setTimeout(() => {
           this.liftHoldTimer = null;
           done?.();
-        }, 180);
+        }, 650);
       }
     } else if (this.liftHoldingEmpty) {
       // Hold empty stage briefly while final outro frames flush into video encoder
@@ -2507,6 +2523,11 @@ export class CubeScene {
         this.dropActive = false;
         this.dropEntries = [];
         sm.opacity = targetShadowOp;
+        const doneCb = this.dropOnComplete;
+        this.dropOnComplete = null;
+        if (doneCb) {
+          doneCb();
+        }
       }
     } else {
       this.cubeRoot.position.y = Math.sin(this.elapsedClock * 1.45) * 0.068;

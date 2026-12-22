@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">CubeRush</string>
+    <string name="splash_tagline">3D Cube Studio &amp; Solver</string>
+    <string name="exit_confirm">Press back again to exit CubeRush</string>
+</resources>

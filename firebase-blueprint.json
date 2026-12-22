@@ -7,16 +7,31 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "category": { "type": "string", "enum": ["Flags", "Classic", "Geometric", "Snakes", "Letters", "Icons"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9 &\\-]+$" },
         "region": { "type": "string", "enum": ["Asia", "Europe", "Americas", "Africa", "Oceania"] },
         "front": { "type": "array", "description": "Exactly 9 front-face sticker color codes." },
         "alg": { "type": "string", "maxLength": 300 },
         "sideColors": { "type": "object", "description": "Optional U/D/L/R/B color map for flag and icon presets." },
         "description": { "type": "string", "minLength": 1, "maxLength": 400 },
         "order": { "type": "number" },
+        "isCustom": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "category", "front", "description", "order", "updatedAt"]
+    },
+    "PatternCategoryItem": {
+      "title": "Pattern Category",
+      "description": "An admin-created custom category displayed alongside built-in categories in the Patterns gallery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9 &\\-]+$" },
+        "order": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "order", "createdBy", "updatedAt"]
     },
     "Algorithm": {
       "title": "Algorithm Case",

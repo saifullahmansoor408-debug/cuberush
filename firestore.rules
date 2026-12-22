@@ -34,7 +34,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified()
-        && request.auth.token.email == 'saifullahmansoor308@gmail.com';
+        && request.auth.token.email in ['cuberushadmin2027@gmail.com', 'saifullahmansoor308@gmail.com'];
     }
 
     function isValidColorCode(c) {
@@ -53,18 +53,35 @@ service cloud.firestore {
     }
 
     // ---- Validation Blueprints ----
+    function isValidCategoryName(cat) {
+      return cat is string && cat.size() >= 1 && cat.size() <= 40 && cat.matches('^[a-zA-Z0-9 &\\-]+$');
+    }
+
     function isValidPattern(data) {
       return data.keys().hasAll(['id', 'name', 'category', 'front', 'description', 'order', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'isCustom', 'createdBy', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
-        && data.category is string && data.category in ['Flags', 'Classic', 'Geometric', 'Snakes', 'Letters', 'Icons']
+        && isValidCategoryName(data.category)
         && (!('region' in data) || (data.region is string && data.region in ['Asia', 'Europe', 'Americas', 'Africa', 'Oceania']))
         && data.front is list && data.front.size() == 9 && isValidColorCode(data.front[0])
         && (!('alg' in data) || (data.alg is string && data.alg.size() <= 300))
         && (!('sideColors' in data) || isValidSideColors(data.sideColors))
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
         && data.order is number && data.order >= 0 && data.order <= 5000
+        && (!('isCustom' in data) || data.isCustom is bool)
+        && (!('createdBy' in data) || (isValidId(data.createdBy) && data.createdBy == request.auth.uid))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPatternCategory(data) {
+      return data.keys().hasAll(['id', 'name', 'order', 'createdBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'order', 'createdBy', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id.size() <= 64
+        && isValidCategoryName(data.name)
+        && data.order is number && data.order >= 0 && data.order <= 500
+        && isValidId(data.createdBy) && data.createdBy == request.auth.uid
         && data.updatedAt == request.time;
     }
 
@@ -178,8 +195,19 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(patternId) && isValidPattern(incoming()) && incoming().id == patternId;
       allow update: if isAdmin() && isValidId(patternId) && isValidPattern(incoming())
         && incoming().id == existing().id
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'isCustom', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(patternId);
+    }
+
+    match /pattern_categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if resource.data.order >= 0;
+      allow create: if isAdmin() && isValidId(categoryId) && isValidPatternCategory(incoming()) && incoming().id == categoryId;
+      allow update: if isAdmin() && isValidId(categoryId) && isValidPatternCategory(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'order', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
     }
 
     match /algorithms/{algId} {

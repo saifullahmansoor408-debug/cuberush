@@ -1,0 +1,33 @@
+{
+  "id": "./",
+  "name": "CubeRush — 3D Cube Solver & Studio",
+  "short_name": "CubeRush",
+  "description": "Precision 3D Rubik's cube solver, speedcubing timer, patterns, OLL/PLL library, and finger trick trainer.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#E7ECF5",
+  "background_color": "#E7ECF5",
+  "categories": ["games", "education", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

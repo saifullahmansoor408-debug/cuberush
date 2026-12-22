@@ -1,3 +1,5 @@
+import logoMarkUrl from '../assets/logo-mark.png';
+
 export type FaceKey = 'U' | 'D' | 'F' | 'B' | 'R' | 'L';
 
 /**
@@ -23,7 +25,9 @@ export type AppTab =
   | 'algorithms'
   | 'finger-tricks'
   | 'guide'
-  | 'stats';
+  | 'stats'
+  | 'create-video'
+  | 'connections';
 
 export interface Vec3 {
   x: number;
@@ -147,4 +151,4 @@ export const FACE_NORMAL: Record<FaceKey, Vec3> = {
   L: { x: -1, y: 0, z: 0 },
 };
 
-export const LOGO_URL = '/assets/aistudio/logo-mark_40c1a15c.png';
+export const LOGO_URL = logoMarkUrl;

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <title>CubeRush — 3D Cube Solver & Speedcubing Studio</title>
+    <meta name="description" content="Precision 3D Rubik's cube solver, speedcubing timer, interactive play studio, full OLL/PLL library, and 3D finger trick trainer." />
+    <meta property="og:title" content="CubeRush — 3D Cube Solver & Speedcubing Studio" />
+    <meta property="og:description" content="Precision 3D Rubik's cube solver, speedcubing timer, interactive play studio, full OLL/PLL library, and 3D finger trick trainer." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#E7ECF5" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="CubeRush" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="./assets/logo-mark-9FqJegpK.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+    <style>
+      /* Animated CubeRush Launch Splash Screen */
+      #cr-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background:
+          radial-gradient(ellipse 68% 58% at 50% 42%, rgba(255, 255, 255, 0.96) 0%, rgba(231, 236, 245, 0.98) 60%, #dce4f2 100%);
+        overflow: hidden;
+        opacity: 1;
+        transition: opacity 0.48s cubic-bezier(0.22, 1, 0.36, 1),
+                    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+        font-family: 'Outfit', 'DM Sans', system-ui, -apple-system, sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+
+      #cr-splash.cr-splash-hide {
+        opacity: 0;
+        transform: scale(1.045);
+        pointer-events: none;
+      }
+
+      /* Soft floating studio glow orbs */
+      .cr-orb {
+        position: absolute;
+        border-radius: 9999px;
+        pointer-events: none;
+        filter: blur(46px);
+        opacity: 0.52;
+        will-change: transform;
+      }
+      .cr-orb-1 {
+        width: 260px;
+        height: 260px;
+        top: 16%;
+        left: calc(50% - 210px);
+        background: rgba(245, 148, 24, 0.32);
+        animation: crOrbFloat 4.2s ease-in-out infinite;
+      }
+      .cr-orb-2 {
+        width: 240px;
+        height: 240px;
+        bottom: 18%;
+        right: calc(50% - 200px);
+        background: rgba(22, 104, 232, 0.2);
+        animation: crOrbFloat 4.8s ease-in-out infinite reverse;
+      }
+
+      /* 3D Isometric Spinning Cube */
+      .cr-stage {
+        position: relative;
+        width: 112px;
+        height: 112px;
+        perspective: 620px;
+        margin-bottom: 24px;
+        animation: crStagePop 0.72s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+      }
+
+      .cr-cube {
+        width: 82px;
+        height: 82px;
+        position: relative;
+        margin: 15px auto;
+        transform-style: preserve-3d;
+        animation: crCubeSpin 3.4s cubic-bezier(0.42, 0, 0.22, 1) infinite;
+      }
+
+      .cr-face {
+        position: absolute;
+        width: 82px;
+        height: 82px;
+        padding: 5px;
+        box-sizing: border-box;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        grid-template-rows: repeat(3, 1fr);
+        gap: 4px;
+        background: #141923;
+        border-radius: 13px;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+        backface-visibility: hidden;
+      }
+
+      .cr-sticker {
+        border-radius: 4.5px;
+        box-shadow:
+          inset 0 2px 3px rgba(255, 255, 255, 0.45),
+          inset 0 -2px 3px rgba(0, 0, 0, 0.16);
+      }
+
+      .cr-f-front  { transform: translateZ(41px); }
+      .cr-f-back   { transform: rotateY(180deg) translateZ(41px); }
+      .cr-f-right  { transform: rotateY(90deg) translateZ(41px); }
+      .cr-f-left   { transform: rotateY(-90deg) translateZ(41px); }
+      .cr-f-top    { transform: rotateX(90deg) translateZ(41px); }
+      .cr-f-bottom { transform: rotateX(-90deg) translateZ(41px); }
+
+      .cr-g { background: linear-gradient(145deg, #00b856, #008a3f); }
+      .cr-b { background: linear-gradient(145deg, #2b7fff, #1458cc); }
+      .cr-r { background: linear-gradient(145deg, #ef2424, #c20000); }
+      .cr-o { background: linear-gradient(145deg, #ff8524, #e65400); }
+      .cr-y { background: linear-gradient(145deg, #ffe234, #f5bd00); }
+      .cr-w { background: linear-gradient(145deg, #ffffff, #e5eaf3); }
+
+      .cr-shadow {
+        position: absolute;
+        left: 50%;
+        bottom: -8px;
+        width: 72px;
+        height: 14px;
+        border-radius: 9999px;
+        background: radial-gradient(ellipse at center, rgba(31, 41, 55, 0.24) 0%, transparent 72%);
+        transform: translateX(-50%);
+        animation: crShadowPulse 1.7s ease-in-out infinite;
+      }
+
+      /* Brand Title */
+      .cr-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        animation: crFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+      }
+
+      .cr-brand-title {
+        font-size: 32px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        color: #182234;
+        line-height: 1;
+      }
+
+      .cr-brand-accent {
+        background: linear-gradient(135deg, #ffb436 0%, #ef7c00 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+
+      .cr-tagline {
+        margin-top: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: #5b6b84;
+        text-transform: uppercase;
+        animation: crFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.28s both;
+      }
+
+      /* Clay Loader Track */
+      .cr-progress-track {
+        margin-top: 28px;
+        width: 176px;
+        height: 8px;
+        padding: 2px;
+        border-radius: 9999px;
+        background: #dce3f0;
+        box-shadow:
+          inset 2px 2px 5px rgba(148, 163, 184, 0.45),
+          inset -2px -2px 4px rgba(255, 255, 255, 0.85);
+        overflow: hidden;
+        animation: crFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) 0.38s both;
+      }
+
+      .cr-progress-fill {
+        height: 100%;
+        width: 18%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #ffc85c 0%, #f59418 65%, #ea7700 100%);
+        box-shadow: 0 0 10px rgba(245, 148, 24, 0.55);
+        animation: crLoadFill 1.5s cubic-bezier(0.45, 0, 0.2, 1) forwards;
+      }
+
+      @keyframes crStagePop {
+        0% { transform: scale(0.45) translateY(24px); opacity: 0; }
+        100% { transform: scale(1) translateY(0); opacity: 1; }
+      }
+
+      @keyframes crCubeSpin {
+        0%   { transform: rotateX(-24deg) rotateY(32deg); }
+        32%  { transform: rotateX(-28deg) rotateY(122deg); }
+        66%  { transform: rotateX(-22deg) rotateY(212deg); }
+        100% { transform: rotateX(-24deg) rotateY(392deg); }
+      }
+
+      @keyframes crShadowPulse {
+        0%, 100% { transform: translateX(-50%) scaleX(0.92); opacity: 0.7; }
+        50%      { transform: translateX(-50%) scaleX(1.1); opacity: 0.48; }
+      }
+
+      @keyframes crFadeUp {
+        0%   { opacity: 0; transform: translateY(12px); }
+        100% { opacity: 1; transform: translateY(0); }
+      }
+
+      @keyframes crOrbFloat {
+        0%, 100% { transform: translate3d(0, 0, 0); }
+        50%      { transform: translate3d(0, -14px, 0); }
+      }
+
+      @keyframes crLoadFill {
+        0%   { width: 12%; }
+        45%  { width: 58%; }
+        82%  { width: 88%; }
+        100% { width: 100%; }
+      }
+    </style>
+
+    <script type="module" crossorigin src="./assets/index-C7GE5eJA.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D1xAt1Q7.css" />
+  </head>
+  <body class="bg-[#E7ECF5] text-[#1F2937] antialiased selection:bg-[#F59E0B]/30 selection:text-[#FDE68A]">
+    <!-- Animated Launch Splash Screen -->
+    <div id="cr-splash" role="status" aria-label="Loading CubeRush">
+      <div class="cr-orb cr-orb-1"></div>
+      <div class="cr-orb cr-orb-2"></div>
+
+      <div class="cr-stage">
+        <div class="cr-cube" aria-hidden="true">
+          <div class="cr-face cr-f-front">
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-g"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-r"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-g"></span>
+          </div>
+          <div class="cr-face cr-f-back">
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-b"></span>
+            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-w"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-b"></span>
+          </div>
+          <div class="cr-face cr-f-right">
+            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span>
+            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-b"></span>
+          </div>
+          <div class="cr-face cr-f-left">
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-o"></span>
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span>
+          </div>
+          <div class="cr-face cr-f-top">
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+          </div>
+          <div class="cr-face cr-f-bottom">
+            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
+            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
+            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
+          </div>
+        </div>
+        <div class="cr-shadow"></div>
+      </div>
+
+      <div class="cr-brand">
+        <span class="cr-brand-title">Cube<span class="cr-brand-accent">Rush</span></span>
+      </div>
+      <div class="cr-tagline">3D Cube Studio &amp; Solver</div>
+
+      <div class="cr-progress-track" aria-hidden="true">
+        <div class="cr-progress-fill"></div>
+      </div>
+    </div>
+
+    <div id="root"></div>
+
+    <script>
+      (function () {
+        var splash = document.getElementById('cr-splash');
+        var minDelayDone = false;
+        var pageLoaded = document.readyState === 'complete';
+        var dismissed = false;
+
+        function dismissSplash() {
+          if (dismissed || !splash) return;
+          dismissed = true;
+          splash.classList.add('cr-splash-hide');
+          window.setTimeout(function () {
+            if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
+          }, 520);
+        }
+
+        function maybeDismiss() {
+          if (minDelayDone && pageLoaded) dismissSplash();
+        }
+
+        window.setTimeout(function () {
+          minDelayDone = true;
+          maybeDismiss();
+        }, 1450);
+
+        if (!pageLoaded) {
+          window.addEventListener('load', function () {
+            pageLoaded = true;
+            maybeDismiss();
+          });
+        }
+
+        // Safety fallback so splash never blocks the app
+        window.setTimeout(dismissSplash, 3200);
+
+        // Register offline Service Worker on HTTP/HTTPS hosts
+        if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+          window.addEventListener('load', function () {
+            navigator.serviceWorker.register('./sw.js').catch(function () {});
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,7 +1,8 @@
 import type { PaintedColor, StickerState } from '../cube/types';
 import { createSolvedStickers } from '../cube/cubeEngine';
 
-export type PatternCategory = 'Flags' | 'Classic' | 'Geometric' | 'Snakes' | 'Letters' | 'Icons';
+export type BuiltinPatternCategory = 'Flags' | 'Classic' | 'Geometric' | 'Snakes' | 'Letters' | 'Icons';
+export type PatternCategory = BuiltinPatternCategory | (string & {});
 
 export interface CubePattern {
   id: string;
@@ -21,6 +22,10 @@ export interface CubePattern {
     B: PaintedColor;
   };
   description: string;
+  /** True for patterns created dynamically by admin */
+  isCustom?: boolean;
+  /** Ordering key from Firestore */
+  order?: number;
 }
 
 const f = (s: string): PaintedColor[] => s.replace(/\//g, '').split('') as PaintedColor[];

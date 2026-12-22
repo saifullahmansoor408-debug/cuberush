@@ -6,9 +6,11 @@ import {
   Gauge,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Search,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { COLOR_HEX, type PaintedColor } from '../cube/types';
 import { parseAlgorithm } from '../cube/notation';
@@ -53,16 +55,34 @@ function PatternPreview({
 
 interface PatternsGalleryProps {
   onOpenPattern: (pattern: CubePattern) => void;
+  onCreatePattern?: () => void;
 }
 
 /**
  * Full-screen Pattern & World Flags browser (Screen 1 — no 3D cube rendered).
  */
-export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
-  const { patterns } = useFirebase();
+export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGalleryProps) {
+  const { patterns, customCategories, isAdmin } = useFirebase();
   const [category, setCategory] = useState<'All' | PatternCategory>('All');
   const [region, setRegion] = useState<'All' | 'Asia' | 'Europe' | 'Americas' | 'Africa' | 'Oceania'>('All');
   const [query, setQuery] = useState('');
+
+  const allCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const pushUnique = (val: string) => {
+      const trimmed = val.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(trimmed);
+    };
+    for (const c of PATTERN_CATEGORIES) pushUnique(c);
+    for (const c of customCategories) pushUnique(c.name);
+    for (const p of patterns) pushUnique(p.category);
+    return list;
+  }, [customCategories, patterns]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -90,7 +110,7 @@ export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
   }, [patterns]);
 
   return (
-    <section className="w-full h-full flex flex-col bg-[#E7ECF5] overflow-hidden">
+    <section className="relative w-full h-full flex flex-col bg-[#E7ECF5] overflow-hidden">
       {/* Sticky Clay Filter Header */}
       <div className="clay-header shrink-0 px-3.5 sm:px-6 pt-3.5 sm:pt-5 pb-3.5 flex flex-col gap-3 z-10">
         <div className="max-w-7xl w-full mx-auto flex flex-col gap-3">
@@ -122,7 +142,7 @@ export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
 
           {/* Category Tabs */}
           <div className="flex items-center gap-2 overflow-x-auto py-1 no-scrollbar">
-            {PATTERN_CATEGORIES.map((cat) => {
+            {allCategories.map((cat) => {
               const active = category === cat;
               return (
                 <button
@@ -208,6 +228,19 @@ export function PatternsGallery({ onOpenPattern }: PatternsGalleryProps) {
           )}
         </div>
       </div>
+
+      {/* Admin-only Floating Add Pattern (+) Button */}
+      {isAdmin && onCreatePattern && (
+        <button
+          type="button"
+          onClick={onCreatePattern}
+          aria-label="Create new pattern"
+          title="Add new pattern (Admin)"
+          className="clay-btn-primary absolute bottom-5 right-5 sm:bottom-6 sm:right-6 z-20 w-13 h-13 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shadow-[0_10px_24px_rgba(245,148,24,0.42)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+        >
+          <Plus className="w-6 h-6 sm:w-7 sm:h-7" strokeWidth={2.75} />
+        </button>
+      )}
     </section>
   );
 }
@@ -235,6 +268,8 @@ interface PatternPlayerPanelProps {
   onShowFinal: () => void;
   onReplayDrop: () => void;
   onResetSolved: () => void;
+  canDelete?: boolean;
+  onDeletePattern?: (patternId: string) => void;
 }
 
 /**
@@ -256,7 +291,10 @@ export function PatternPlayerPanel({
   onShowFinal,
   onReplayDrop,
   onResetSolved,
+  canDelete = false,
+  onDeletePattern,
 }: PatternPlayerPanelProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const moves = useMemo(() => (pattern.alg ? parseAlgorithm(pattern.alg) : []), [pattern.alg]);
   const hasAlg = moves.length > 0;
   const totalSteps = moves.length;
@@ -286,14 +324,42 @@ export function PatternPlayerPanel({
               {pattern.region ? ` · ${pattern.region}` : ''}
               {hasAlg ? ` · ${totalSteps} moves` : ''}
             </span>
-            <button
-              type="button"
-              onClick={onBack}
-              className="clay-btn flex items-center gap-1 px-2.5 py-1 text-[11.5px] rounded-xl cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              All
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canDelete && onDeletePattern && (
+                confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmDelete(false);
+                      onDeletePattern(pattern.id);
+                    }}
+                    className="clay-btn-danger flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-xl cursor-pointer"
+                    title="Confirm delete pattern"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Delete?
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="clay-btn p-1.5 text-[#DC2626] rounded-xl cursor-pointer"
+                    title="Delete custom pattern (Admin)"
+                    aria-label="Delete custom pattern"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )
+              )}
+              <button
+                type="button"
+                onClick={onBack}
+                className="clay-btn flex items-center gap-1 px-2.5 py-1 text-[11.5px] rounded-xl cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                All
+              </button>
+            </div>
           </div>
           <h2 className="font-display text-[19px] font-bold text-[#1F2937] leading-tight mt-0.5 truncate">
             {pattern.name}
@@ -337,7 +403,7 @@ export function PatternPlayerPanel({
               <button
                 type="button"
                 onClick={onStepBack}
-                disabled={isPlaying || isShowingFinalPreview || stepIdx <= 0}
+                disabled={!isShowingFinalPreview && stepIdx <= 0}
                 className="clay-btn flex items-center justify-center gap-1 py-2.5 px-3 text-[12.5px] rounded-2xl cursor-pointer"
                 aria-label="Previous step"
               >
@@ -371,7 +437,7 @@ export function PatternPlayerPanel({
               <button
                 type="button"
                 onClick={onStepForward}
-                disabled={isPlaying || isAtEnd}
+                disabled={isAtEnd}
                 className="clay-btn flex items-center justify-center gap-1 py-2.5 px-3 text-[12.5px] rounded-2xl cursor-pointer"
                 aria-label="Next step"
               >

@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.CubeRush" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/cr_bg</item>
+        <item name="android:statusBarColor">@color/cr_bg</item>
+        <item name="android:navigationBarColor">@color/cr_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <style name="Theme.CubeRush.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/cr_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.CubeRush</item>
+    </style>
+</resources>

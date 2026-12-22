@@ -30,6 +30,35 @@ import {
 import type { UserPrefs } from './storage';
 
 const ID_RE = /^[a-zA-Z0-9_\-]+$/;
+export const CATEGORY_NAME_RE = /^[a-zA-Z0-9 &\-]+$/;
+const VALID_COLOR_SET = new Set(['W', 'Y', 'G', 'B', 'R', 'O']);
+
+export function isValidCategoryName(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed.length >= 1 && trimmed.length <= 40 && CATEGORY_NAME_RE.test(trimmed);
+}
+
+export function slugifyCategoryId(raw: string): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/&/g, 'and')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 54);
+  return base ? `cat-${base}` : `cat-${Date.now().toString(36)}`;
+}
+
+export function slugifyPatternId(raw: string): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const suffix = Date.now().toString(36).slice(-5);
+  return base ? `custom-${base}-${suffix}` : `custom-${Date.now().toString(36)}`;
+}
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -50,6 +79,13 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
   return out;
 }
 
+export interface PatternCategoryDoc {
+  id: string;
+  name: string;
+  order: number;
+  createdBy: string;
+}
+
 export interface CatalogMeta {
   version: number;
   patternCount: number;
@@ -61,6 +97,7 @@ export interface CatalogMeta {
 
 export interface CatalogSnapshot {
   patterns?: CubePattern[];
+  categories?: PatternCategoryDoc[];
   algorithms?: AlgCase[];
   fingerTricks?: FingerTrickLesson[];
   guideSteps?: GuideStep[];
@@ -253,7 +290,7 @@ export function subscribeCatalog(
       collection(db, 'patterns'),
       where('order', '>=', 0),
       orderBy('order', 'asc'),
-      limit(350)
+      limit(500)
     );
     unsubs.push(
       onSnapshot(
@@ -266,12 +303,14 @@ export function subscribeCatalog(
             return {
               id: String(raw.id ?? d.id),
               name: String(raw.name ?? ''),
-              category: raw.category,
+              category: String(raw.category ?? 'Classic'),
               ...(raw.region ? { region: raw.region } : {}),
               front: Array.isArray(raw.front) ? raw.front : [],
               ...(raw.alg ? { alg: String(raw.alg) } : {}),
               ...(raw.sideColors ? { sideColors: raw.sideColors } : {}),
               description: String(raw.description ?? ''),
+              ...(raw.isCustom ? { isCustom: true } : {}),
+              ...(typeof raw.order === 'number' ? { order: raw.order } : {}),
             };
           });
           onUpdate({ patterns: items });
@@ -279,6 +318,33 @@ export function subscribeCatalog(
         (error) => {
           const info = logFirestoreError(error, OperationType.LIST, 'patterns');
           onStatus?.(false, info.error);
+        }
+      )
+    );
+
+    const categoriesQ = query(
+      collection(db, 'pattern_categories'),
+      where('order', '>=', 0),
+      orderBy('order', 'asc'),
+      limit(100)
+    );
+    unsubs.push(
+      onSnapshot(
+        categoriesQ,
+        (snap) => {
+          const items: PatternCategoryDoc[] = snap.docs.map((d) => {
+            const raw = d.data();
+            return {
+              id: String(raw.id ?? d.id),
+              name: String(raw.name ?? ''),
+              order: Number(raw.order ?? 0),
+              createdBy: String(raw.createdBy ?? ''),
+            };
+          });
+          onUpdate({ categories: items });
+        },
+        (error) => {
+          logFirestoreError(error, OperationType.LIST, 'pattern_categories');
         }
       )
     );
@@ -420,6 +486,110 @@ export function subscribeCatalog(
   return () => {
     for (const u of unsubs) u();
   };
+}
+
+export interface SaveCustomPatternInput {
+  adminUid: string;
+  name: string;
+  category: string;
+  isNewCategory: boolean;
+  existingCategoryCount: number;
+  region?: 'Asia' | 'Europe' | 'Americas' | 'Africa' | 'Oceania';
+  front: CubePattern['front'];
+  alg: string;
+  description: string;
+  nextOrder: number;
+}
+
+/**
+ * Atomically saves a new admin-created custom pattern (and its new category
+ * document if requested) into Firestore.
+ */
+export async function saveCustomPatternToFirestore(
+  input: SaveCustomPatternInput
+): Promise<{ pattern: CubePattern; createdCategory?: PatternCategoryDoc }> {
+  const name = input.name.trim().slice(0, 100);
+  const category = input.category.trim();
+  const alg = input.alg.trim().slice(0, 300);
+  const description = input.description.trim().slice(0, 400);
+
+  if (!name) throw new Error('Pattern name is required.');
+  if (!isValidCategoryName(category)) {
+    throw new Error('Category must be 1–40 characters (letters, numbers, spaces, &, or -).');
+  }
+  if (!Array.isArray(input.front) || input.front.length !== 9 || input.front.some((c) => !VALID_COLOR_SET.has(c))) {
+    throw new Error('Invalid front-face colors.');
+  }
+  if (!description) throw new Error('Description is required.');
+
+  const patternId = slugifyPatternId(name);
+  const order = clamp(Math.floor(input.nextOrder), 0, 5000);
+  const batch = writeBatch(db);
+
+  let createdCategory: PatternCategoryDoc | undefined;
+  if (input.isNewCategory) {
+    const catId = slugifyCategoryId(category);
+    const catOrder = clamp(Math.floor(input.existingCategoryCount), 0, 500);
+    createdCategory = {
+      id: catId,
+      name: category,
+      order: catOrder,
+      createdBy: input.adminUid,
+    };
+    batch.set(doc(db, 'pattern_categories', catId), {
+      id: catId,
+      name: category,
+      order: catOrder,
+      createdBy: input.adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const patternDocData = stripUndefined({
+    id: patternId,
+    name,
+    category,
+    region: category === 'Flags' ? input.region : undefined,
+    front: input.front.slice(0, 9),
+    alg: alg || undefined,
+    description,
+    order,
+    isCustom: true,
+    createdBy: input.adminUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'patterns', patternId), patternDocData);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `patterns/${patternId}`);
+  }
+
+  return {
+    pattern: {
+      id: patternId,
+      name,
+      category,
+      ...(category === 'Flags' && input.region ? { region: input.region } : {}),
+      front: input.front.slice(0, 9),
+      ...(alg ? { alg } : {}),
+      description,
+      isCustom: true,
+      order,
+    },
+    createdCategory,
+  };
+}
+
+export async function deletePatternFromFirestore(patternId: string): Promise<void> {
+  const id = safeId(patternId);
+  try {
+    await deleteDoc(doc(db, 'patterns', id));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `patterns/${id}`);
+  }
 }
 
 /**

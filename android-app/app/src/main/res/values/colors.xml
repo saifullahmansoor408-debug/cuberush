@@ -1,0 +1,8 @@
+<resources>
+    <color name="cr_bg">#E7ECF5</color>
+    <color name="cr_bg_deep">#DCE4F2</color>
+    <color name="cr_text">#182234</color>
+    <color name="cr_muted">#5B6B84</color>
+    <color name="cr_amber">#F59418</color>
+    <color name="cr_amber_light">#FFC85C</color>
+</resources>

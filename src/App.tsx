@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   Bomb,
   Download,
+  Eye,
+  EyeOff,
   Maximize2,
   Minimize2,
   Play,
@@ -15,19 +17,29 @@ import { AppHeader, BottomNav } from './components/BottomNav';
 import { ProfileButton } from './components/ProfileButton';
 import { CubeCanvas, type CubeCanvasHandle } from './components/CubeCanvas';
 import { FingerTricksPanel } from './components/FingerTricksPanel';
+import { FullPreviewOverlay } from './components/FullPreviewOverlay';
 import { GuidePanel } from './components/GuidePanel';
+import { PatternCreatorPanel, type CreatorStep } from './components/PatternCreatorPanel';
 import { PatternPlayerPanel, PatternsGallery } from './components/PatternsPanel';
 import { PlayPanel } from './components/PlayPanel';
 import { PracticePanel } from './components/PracticePanel';
 import { SolverPanel } from './components/SolverPanel';
 import { StatsView } from './components/StatsView';
 import { AlgorithmsView } from './components/AlgorithmsView';
+import { ConnectionsView } from './components/ConnectionsView';
+import {
+  CreateVideoPanel,
+  type StudioRunPhase,
+  type StudioStage,
+} from './components/CreateVideoPanel';
 import { PartyPopperOverlay, type PartyPopperHandle } from './components/PartyPopperOverlay';
 import {
   applyMovesToStickers,
   applyMoveToStickers,
   createBlankSolverStickers,
   createSolvedStickers,
+  getFaceGridCoords,
+  getStickerColorAt,
   isCubeSolved,
   setStickerColorAt,
 } from './cube/cubeEngine';
@@ -37,6 +49,7 @@ import type {
   AlgCase,
   AppTab,
   CubeColor,
+  PaintedColor,
   SolveRecord,
   SolveResult,
   StickerState,
@@ -44,19 +57,28 @@ import type {
 } from './cube/types';
 import type { GuideStep } from './data/beginnerGuide';
 import type { FingerTrickLesson } from './data/fingerTricks';
-import { buildFlagStickers, type CubePattern } from './data/patterns';
+import { buildFlagStickers, PATTERN_CATEGORIES, type CubePattern } from './data/patterns';
 import { PLL_CASES } from './data/pllCases';
 import { cubeAudio } from './lib/audio';
 import { useFirebase } from './lib/FirebaseContext';
 import {
   addSolveToCloud,
   clearSolvesInCloud,
+  deletePatternFromFirestore,
   deleteSolveFromCloud,
   ensureUserDoc,
+  saveCustomPatternToFirestore,
   subscribeUserCloud,
   updateUserProgressInCloud,
 } from './lib/firebaseSync';
+import { planAiVideo, type VideoPlan } from './lib/adminApi';
 import { formatRecordDuration, useCubeRecorder } from './lib/useCubeRecorder';
+import {
+  useStudioRecorder,
+  type StudioAspect,
+  type StudioRecordedAsset,
+  type StudioThumbnailAsset,
+} from './lib/useStudioRecorder';
 import {
   loadFavoriteAlgs,
   loadGuideDone,
@@ -85,11 +107,34 @@ const KEY_TO_MOVE: Record<string, string> = {
   z: 'z',
 };
 
+const CREATOR_FACES = ['U', 'R', 'F', 'D', 'L', 'B'] as const;
+
+function extractFrontColors(stickers: StickerState[]): PaintedColor[] {
+  return getFaceGridCoords('F').map((c) => {
+    const col = getStickerColorAt(stickers, c.pos, c.normal);
+    return col === 'BLANK' ? 'G' : col;
+  });
+}
+
+function stickersMatchExactly(a: StickerState[], b: StickerState[]): boolean {
+  for (const face of CREATOR_FACES) {
+    for (const c of getFaceGridCoords(face)) {
+      if (getStickerColorAt(a, c.pos, c.normal) !== getStickerColorAt(b, c.pos, c.normal)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export default function App() {
   const {
     authReady,
     user,
     emailVerified,
+    isAdmin,
+    patterns: livePatterns,
+    customCategories,
     fingerTricks: liveFingerTricks,
     guideSteps: liveGuideSteps,
     syncError,
@@ -108,6 +153,7 @@ export default function App() {
   const activeTabRef = useRef<AppTab>(activeTab);
   activeTabRef.current = activeTab;
   const [isCubeMaximized, setIsCubeMaximized] = useState(false);
+  const [showFullTriggers, setShowFullTriggers] = useState(true);
   const [blastState, setBlastState] = useState({ active: false, placed: 0, total: 26 });
   const [showVideoPreview, setShowVideoPreview] = useState(false);
   const demoTimerRef = useRef<number | null>(null);
@@ -147,6 +193,404 @@ export default function App() {
     onStartOutro: handleStartRecordingOutro,
     onFinishRecording: handleFinishRecording,
   });
+
+  // Stop recording automatically if admin signs out
+  useEffect(() => {
+    if (!isAdmin && isRecording) {
+      stopRecording(true);
+    }
+  }, [isAdmin, isRecording, stopRecording]);
+
+  // Admin AI Video Studio state
+  const studioRec = useStudioRecorder();
+  const [studioStage, setStudioStage] = useState<StudioStage>('input');
+  const [studioRunPhase, setStudioRunPhase] = useState<StudioRunPhase>('planning');
+  const [studioAspect, setStudioAspect] = useState<StudioAspect>('16:9');
+  const [studioIdea, setStudioIdea] = useState('');
+  const [studioImagePreview, setStudioImagePreview] = useState<string | null>(null);
+  const [studioImageBase64, setStudioImageBase64] = useState<string | undefined>(undefined);
+  const [studioImageMime, setStudioImageMime] = useState<string | undefined>(undefined);
+  const [studioImageName, setStudioImageName] = useState<string | null>(null);
+  const [studioSelectedPattern, setStudioSelectedPattern] = useState<CubePattern | null>(null);
+  const [studioError, setStudioError] = useState<string | null>(null);
+  const [studioAiProvider, setStudioAiProvider] = useState<'gemini' | 'groq' | null>(null);
+  const [studioFallbackUsed, setStudioFallbackUsed] = useState(false);
+  const [studioPlan, setStudioPlan] = useState<VideoPlan | null>(null);
+  const [studioActiveMoveIdx, setStudioActiveMoveIdx] = useState<number | null>(null);
+  const [studioCompletedMoves, setStudioCompletedMoves] = useState(0);
+  const [studioVideo, setStudioVideo] = useState<StudioRecordedAsset | null>(null);
+  const [studioThumb, setStudioThumb] = useState<StudioThumbnailAsset | null>(null);
+  const studioRunIdRef = useRef(0);
+  const studioTimerRef = useRef<number | null>(null);
+  const studioVideoUrlRef = useRef<string | null>(null);
+  const studioThumbUrlRef = useRef<string | null>(null);
+
+  const clearStudioTimer = useCallback(() => {
+    if (studioTimerRef.current !== null) {
+      window.clearTimeout(studioTimerRef.current);
+      studioTimerRef.current = null;
+    }
+  }, []);
+
+  const revokeStudioAssets = useCallback(() => {
+    if (studioVideoUrlRef.current) {
+      URL.revokeObjectURL(studioVideoUrlRef.current);
+      studioVideoUrlRef.current = null;
+    }
+    if (studioThumbUrlRef.current) {
+      URL.revokeObjectURL(studioThumbUrlRef.current);
+      studioThumbUrlRef.current = null;
+    }
+  }, []);
+
+  const handleCancelStudioRun = useCallback(() => {
+    studioRunIdRef.current++;
+    clearStudioTimer();
+    studioRec.abortStudioRecording();
+    cubeRef.current?.clearQueue();
+    cubeRef.current?.setRecordingMode(false);
+    cubeRef.current?.restoreAfterLiftOut();
+    setStudioActiveMoveIdx(null);
+    setStudioCompletedMoves(0);
+    setStudioStage('input');
+    setStudioRunPhase('planning');
+  }, [clearStudioTimer, studioRec]);
+
+  // Redirect away immediately if non-admin ever lands on admin-only tabs
+  useEffect(() => {
+    if (!isAdmin && (activeTab === 'create-video' || activeTab === 'connections')) {
+      handleCancelStudioRun();
+      activeTabRef.current = 'play';
+      setActiveTab('play');
+    }
+  }, [isAdmin, activeTab, handleCancelStudioRun]);
+
+  useEffect(() => {
+    return () => {
+      clearStudioTimer();
+      revokeStudioAssets();
+    };
+  }, [clearStudioTimer, revokeStudioAssets]);
+
+  const handleSelectStudioImage = useCallback((file: File | null) => {
+    if (!file) {
+      setStudioImagePreview(null);
+      setStudioImageBase64(undefined);
+      setStudioImageMime(undefined);
+      setStudioImageName(null);
+      return;
+    }
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setStudioError('Please upload a PNG, JPG, or WebP pattern image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStudioError('Image must be smaller than 5 MB.');
+      return;
+    }
+    setStudioError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setStudioImagePreview(reader.result);
+        setStudioImageBase64(reader.result);
+        setStudioImageMime(file.type);
+        setStudioImageName(file.name);
+      }
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
+  const handleResetStudio = useCallback(() => {
+    studioRunIdRef.current++;
+    clearStudioTimer();
+    studioRec.abortStudioRecording();
+    revokeStudioAssets();
+    setStudioVideo(null);
+    setStudioThumb(null);
+    setStudioPlan(null);
+    setStudioAiProvider(null);
+    setStudioFallbackUsed(false);
+    setStudioActiveMoveIdx(null);
+    setStudioCompletedMoves(0);
+    setStudioError(null);
+    setStudioRunPhase('planning');
+    setStudioStage('input');
+    cubeRef.current?.clearQueue();
+    cubeRef.current?.setRecordingMode(false);
+    cubeRef.current?.syncStickers(createSolvedStickers());
+  }, [clearStudioTimer, revokeStudioAssets, studioRec]);
+
+  const startStudioProduction = useCallback(
+    async (existingPlan?: VideoPlan) => {
+      if (!isAdmin) return;
+      if (!existingPlan && !studioIdea.trim() && !studioImageBase64 && !studioSelectedPattern) {
+        setStudioError('Please paste a content idea, upload a pattern image, or select a pattern.');
+        return;
+      }
+
+      const runId = ++studioRunIdRef.current;
+      clearStudioTimer();
+      studioRec.abortStudioRecording();
+      revokeStudioAssets();
+      setStudioVideo(null);
+      setStudioThumb(null);
+      setStudioError(null);
+      setStudioActiveMoveIdx(null);
+      setStudioCompletedMoves(0);
+      setStudioStage('running');
+      setStudioRunPhase('planning');
+
+      let activePlan: VideoPlan;
+      if (existingPlan) {
+        activePlan = existingPlan;
+      } else {
+        try {
+          const aiRes = await planAiVideo({
+            idea: studioIdea.trim(),
+            imageBase64: studioImageBase64,
+            imageMimeType: studioImageMime,
+            selectedPattern: studioSelectedPattern
+              ? {
+                  id: studioSelectedPattern.id,
+                  name: studioSelectedPattern.name,
+                  category: studioSelectedPattern.category,
+                  alg: studioSelectedPattern.alg,
+                  description: studioSelectedPattern.description,
+                  isDisplayPreset: !studioSelectedPattern.alg,
+                }
+              : undefined,
+          });
+          if (runId !== studioRunIdRef.current) return;
+          activePlan = aiRes.plan;
+          setStudioPlan(activePlan);
+          setStudioAiProvider(aiRes.provider);
+          setStudioFallbackUsed(aiRes.fallbackUsed);
+        } catch (err) {
+          if (runId !== studioRunIdRef.current) return;
+          setStudioError(
+            err instanceof Error ? err.message : 'AI could not plan this video right now.'
+          );
+          setStudioStage('input');
+          return;
+        }
+      }
+
+      const canvas = cubeRef.current?.getCanvas();
+      if (!canvas) {
+        setStudioError('3D cube stage is still loading. Please try again in a moment.');
+        setStudioStage('input');
+        return;
+      }
+
+      // Prepare crisp HD 3D cube: display-only flag/icon presets start showing the pattern;
+      // algorithm patterns start solved so the recorded moves build them live.
+      cubeRef.current?.clearQueue();
+      cubeRef.current?.setRecordingMode(true);
+      cubeRef.current?.setCameraPreset('iso');
+      if (studioSelectedPattern && !studioSelectedPattern.alg) {
+        cubeRef.current?.syncStickers(buildFlagStickers(studioSelectedPattern));
+      } else {
+        cubeRef.current?.syncStickers(createSolvedStickers());
+      }
+
+      setStudioRunPhase('intro');
+      const recStart = studioRec.startStudioRecording(canvas, studioAspect, {
+        phase: 'intro',
+        title: activePlan.title,
+        hook: activePlan.hook,
+        subtitle: activePlan.subtitle,
+        badge: activePlan.badge,
+        accentColor: activePlan.accentColor,
+        moves: activePlan.moves,
+        activeIdx: null,
+        completedCount: 0,
+      });
+
+      if (!recStart.ok) {
+        cubeRef.current?.setRecordingMode(false);
+        setStudioError(recStart.error);
+        setStudioStage('input');
+        return;
+      }
+
+      let introFinished = false;
+      const runMovesAfterIntro = () => {
+        if (introFinished || runId !== studioRunIdRef.current) return;
+        introFinished = true;
+        clearStudioTimer();
+
+        setStudioRunPhase('performing');
+        studioRec.updateOverlay({
+          phase: 'performing',
+          activeIdx: null,
+          completedCount: 0,
+        });
+
+        const performStep = (idx: number) => {
+          if (runId !== studioRunIdRef.current) return;
+          if (idx >= activePlan.moves.length) {
+            // Hold final pattern briefly, capture thumbnail, then play outro
+            setStudioRunPhase('thumbnail');
+            studioTimerRef.current = window.setTimeout(() => {
+              studioTimerRef.current = null;
+              if (runId !== studioRunIdRef.current) return;
+
+              void studioRec
+                .generateStudioThumbnail(canvas, {
+                  title: activePlan.title,
+                  hook: activePlan.hook,
+                  badge: activePlan.badge,
+                  moveCount: activePlan.moves.length,
+                  accentColor: activePlan.accentColor,
+                  aspect: studioAspect,
+                })
+                .then((thumbAsset) => {
+                  if (runId !== studioRunIdRef.current) {
+                    if (thumbAsset) URL.revokeObjectURL(thumbAsset.url);
+                    return;
+                  }
+                  if (thumbAsset) {
+                    studioThumbUrlRef.current = thumbAsset.url;
+                    setStudioThumb(thumbAsset);
+                  }
+
+                  setStudioRunPhase('outro');
+                  studioRec.updateOverlay({
+                    phase: 'outro',
+                    activeIdx: null,
+                    completedCount: activePlan.moves.length,
+                  });
+
+                  let outroSettled = false;
+                  const sealRecording = () => {
+                    if (outroSettled || runId !== studioRunIdRef.current) return;
+                    outroSettled = true;
+                    clearStudioTimer();
+                    void studioRec.stopStudioRecording().then((asset) => {
+                      cubeRef.current?.setRecordingMode(false);
+                      cubeRef.current?.restoreAfterLiftOut();
+                      if (runId !== studioRunIdRef.current) {
+                        if (asset) URL.revokeObjectURL(asset.url);
+                        return;
+                      }
+                      if (!asset) {
+                        setStudioError('Recorded clip was empty. Please try again.');
+                        setStudioStage('input');
+                        return;
+                      }
+                      studioVideoUrlRef.current = asset.url;
+                      setStudioVideo(asset);
+                      setStudioActiveMoveIdx(null);
+                      setStudioStage('review');
+                    });
+                  };
+
+                  studioTimerRef.current = window.setTimeout(sealRecording, 9500);
+                  cubeRef.current?.playLiftOut(sealRecording);
+                });
+            }, 850);
+            return;
+          }
+
+          cubeRef.current?.enqueueMove(activePlan.moves[idx], {
+            speedMult: 0.78,
+            onStart: () => {
+              if (runId !== studioRunIdRef.current) return;
+              setStudioActiveMoveIdx(idx);
+              studioRec.updateOverlay({
+                phase: 'performing',
+                activeIdx: idx,
+                completedCount: idx,
+              });
+            },
+            onComplete: () => {
+              if (runId !== studioRunIdRef.current) return;
+              const nextDone = idx + 1;
+              setStudioCompletedMoves(nextDone);
+              setStudioActiveMoveIdx(null);
+              studioRec.updateOverlay({
+                phase: 'performing',
+                activeIdx: null,
+                completedCount: nextDone,
+              });
+              studioTimerRef.current = window.setTimeout(() => {
+                studioTimerRef.current = null;
+                performStep(nextDone);
+              }, 170);
+            },
+          });
+        };
+
+        studioTimerRef.current = window.setTimeout(() => {
+          studioTimerRef.current = null;
+          performStep(0);
+        }, 280);
+      };
+
+      // Safety fallback in case drop-in animation callback is interrupted
+      studioTimerRef.current = window.setTimeout(runMovesAfterIntro, 4500);
+      cubeRef.current?.playDropIn(runMovesAfterIntro);
+    },
+    [
+      clearStudioTimer,
+      isAdmin,
+      revokeStudioAssets,
+      studioAspect,
+      studioIdea,
+      studioImageBase64,
+      studioImageMime,
+      studioSelectedPattern,
+      studioRec,
+    ]
+  );
+
+  // Admin Pattern Creator wizard state
+  const [isCreatingPattern, setIsCreatingPattern] = useState(false);
+  const isCreatingPatternRef = useRef(false);
+  isCreatingPatternRef.current = isCreatingPattern;
+  const [creatorStep, setCreatorStep] = useState<CreatorStep>(1);
+  const [creatorStickers, setCreatorStickers] = useState<StickerState[]>(() => createSolvedStickers());
+  const creatorStickersRef = useRef<StickerState[]>(creatorStickers);
+  useEffect(() => {
+    creatorStickersRef.current = creatorStickers;
+  }, [creatorStickers]);
+  const [creatorHistory, setCreatorHistory] = useState<StickerState[][]>([]);
+  const [creatorPaintMode, setCreatorPaintMode] = useState(true);
+  const [creatorColor, setCreatorColor] = useState<PaintedColor>('R');
+  const [creatorGenerating, setCreatorGenerating] = useState(false);
+  const [creatorGenError, setCreatorGenError] = useState<string | null>(null);
+  const [creatorMoves, setCreatorMoves] = useState<string[]>([]);
+  const [creatorDurationMs, setCreatorDurationMs] = useState(0);
+  const [creatorPreviewIdx, setCreatorPreviewIdx] = useState(0);
+  const [creatorPreviewActiveIdx, setCreatorPreviewActiveIdx] = useState<number | null>(null);
+  const [creatorPreviewPlaying, setCreatorPreviewPlaying] = useState(false);
+  const creatorPreviewPlayingRef = useRef(false);
+  creatorPreviewPlayingRef.current = creatorPreviewPlaying;
+  const creatorPreviewStepRef = useRef(0);
+  const creatorPreviewRunIdRef = useRef(0);
+  const creatorPreviewTimerRef = useRef<number | null>(null);
+  const [creatorSaving, setCreatorSaving] = useState(false);
+  const [creatorSaveError, setCreatorSaveError] = useState<string | null>(null);
+
+  const clearCreatorPreviewTimer = useCallback(() => {
+    if (creatorPreviewTimerRef.current !== null) {
+      window.clearTimeout(creatorPreviewTimerRef.current);
+      creatorPreviewTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearCreatorPreviewTimer(), [clearCreatorPreviewTimer]);
+
+  // Exit creator mode if admin signs out
+  useEffect(() => {
+    if (!isAdmin && isCreatingPattern) {
+      creatorPreviewRunIdRef.current++;
+      clearCreatorPreviewTimer();
+      setCreatorPreviewPlaying(false);
+      setIsCreatingPattern(false);
+    }
+  }, [isAdmin, isCreatingPattern, clearCreatorPreviewTimer]);
 
   // Studio display preferences persisted in localStorage
   const [prefs, setPrefs] = useState(() => loadPrefs());
@@ -252,6 +696,8 @@ export default function App() {
   const patternSpeedRef = useRef(0.5);
   const patternPlayingRef = useRef(false);
   const patternShowingFinalRef = useRef(true);
+  const patternQueuedStepIdxRef = useRef(0);
+  const patternRunIdRef = useRef(0);
   const patternTimerRef = useRef<number | null>(null);
   useEffect(() => {
     selectedPatternRef.current = selectedPattern;
@@ -448,10 +894,19 @@ export default function App() {
     }
   }, []);
 
+  const getStepStickersAt = useCallback((moves: string[], stepIdx: number): StickerState[] => {
+    const clamped = Math.max(0, Math.min(moves.length, stepIdx));
+    return clamped === 0
+      ? createSolvedStickers()
+      : applyMovesToStickers(createSolvedStickers(), moves.slice(0, clamped));
+  }, []);
+
   const handleOpenPattern = useCallback(
     (pattern: CubePattern) => {
+      patternRunIdRef.current++;
       clearPatternTimer();
       cubeRef.current?.clearQueue();
+      patternQueuedStepIdxRef.current = 0;
       setPatternPlaying(false);
       setPatternPerformingIdx(null);
       setPatternStepIdx(0);
@@ -470,8 +925,10 @@ export default function App() {
   );
 
   const handlePatternBack = useCallback(() => {
+    patternRunIdRef.current++;
     clearPatternTimer();
     cubeRef.current?.clearQueue();
+    patternQueuedStepIdxRef.current = 0;
     setPatternPlaying(false);
     setPatternPerformingIdx(null);
     setSelectedPattern(null);
@@ -484,27 +941,27 @@ export default function App() {
       if (!pattern || !pattern.alg) return;
       const moves = parseAlgorithm(pattern.alg);
       const clamped = Math.max(0, Math.min(moves.length, idx));
+      patternRunIdRef.current++;
       clearPatternTimer();
       cubeRef.current?.clearQueue();
+      patternQueuedStepIdxRef.current = clamped;
       setPatternPlaying(false);
       setPatternPerformingIdx(null);
       setPatternShowingFinal(false);
       setPatternStepIdx(clamped);
-      const next =
-        clamped === 0
-          ? createSolvedStickers()
-          : applyMovesToStickers(createSolvedStickers(), moves.slice(0, clamped));
-      cubeRef.current?.syncStickers(next);
+      cubeRef.current?.syncStickers(getStepStickersAt(moves, clamped));
     },
-    [clearPatternTimer]
+    [clearPatternTimer, getStepStickersAt]
   );
 
   const handlePatternShowFinal = useCallback(() => {
     const pattern = selectedPatternRef.current;
     if (!pattern) return;
     const moves = pattern.alg ? parseAlgorithm(pattern.alg) : [];
+    patternRunIdRef.current++;
     clearPatternTimer();
     cubeRef.current?.clearQueue();
+    patternQueuedStepIdxRef.current = moves.length;
     setPatternPlaying(false);
     setPatternPerformingIdx(null);
     setPatternShowingFinal(true);
@@ -512,33 +969,49 @@ export default function App() {
     cubeRef.current?.syncStickers(getPatternStickers(pattern));
   }, [clearPatternTimer, getPatternStickers]);
 
-  const enqueuePatternSequenceFrom = useCallback(
-    (moves: string[], startIdx: number, speedMult: number) => {
-      if (startIdx >= moves.length) {
+  // Plays exactly ONE move at a time with a clear pause after every step
+  const playPatternStepLoop = useCallback(
+    (moves: string[], idx: number, runId: number) => {
+      if (runId !== patternRunIdRef.current || !patternPlayingRef.current) return;
+      if (idx >= moves.length) {
         setPatternPlaying(false);
+        setPatternPerformingIdx(null);
         return;
       }
-      for (let i = startIdx; i < moves.length; i++) {
-        cubeRef.current?.enqueueMove(moves[i], {
-          speedMult,
-          onStart: () => {
-            setPatternPerformingIdx(i);
-          },
-          onComplete: () => {
-            setPatternStepIdx(i + 1);
-            setPatternPerformingIdx((prev) => (prev === i ? null : prev));
-            if (i === moves.length - 1) {
-              setPatternPlaying(false);
-              cubeAudio.playSolvedChord();
-              cubeAudio.playPartyPopper();
-              popperRef.current?.trigger();
-              cubeRef.current?.triggerConfettiBurst();
-            }
-          },
-        });
-      }
+
+      const speedMult = patternSpeedRef.current;
+      patternQueuedStepIdxRef.current = idx + 1;
+      cubeRef.current?.enqueueMove(moves[idx], {
+        speedMult,
+        onStart: () => {
+          if (runId !== patternRunIdRef.current) return;
+          setPatternPerformingIdx(idx);
+        },
+        onComplete: () => {
+          if (runId !== patternRunIdRef.current) return;
+          setPatternStepIdx(idx + 1);
+          setPatternPerformingIdx(null);
+          if (idx === moves.length - 1) {
+            setPatternPlaying(false);
+            cubeAudio.playSolvedChord();
+            cubeAudio.playPartyPopper();
+            popperRef.current?.trigger();
+            cubeRef.current?.triggerConfettiBurst();
+            return;
+          }
+          // Pause cleanly after each completed step so every move is easy to follow
+          const pauseMs = Math.round(
+            Math.max(420, Math.min(950, 520 / Math.max(0.25, patternSpeedRef.current)))
+          );
+          clearPatternTimer();
+          patternTimerRef.current = window.setTimeout(() => {
+            patternTimerRef.current = null;
+            playPatternStepLoop(moves, idx + 1, runId);
+          }, pauseMs);
+        },
+      });
     },
-    []
+    [clearPatternTimer]
   );
 
   const handlePatternStartPause = useCallback(() => {
@@ -548,137 +1021,191 @@ export default function App() {
     if (moves.length === 0) return;
 
     if (patternPlayingRef.current) {
+      // Pause cleanly and snap cube strictly to the last completed step
+      const settledIdx = Math.max(0, Math.min(moves.length, patternStepIdxRef.current));
+      patternRunIdRef.current++;
       clearPatternTimer();
       setPatternPlaying(false);
-      cubeRef.current?.clearQueue();
+      setPatternPerformingIdx(null);
+      patternQueuedStepIdxRef.current = settledIdx;
+      cubeRef.current?.syncStickers(getStepStickersAt(moves, settledIdx));
       return;
     }
 
     const fromScratch =
       patternShowingFinalRef.current ||
-      (patternPerformingIdxRef.current === null &&
-        (patternStepIdxRef.current === 0 || patternStepIdxRef.current >= moves.length));
+      patternQueuedStepIdxRef.current === 0 ||
+      patternQueuedStepIdxRef.current >= moves.length;
 
-    const startIdx = fromScratch
-      ? 0
-      : patternPerformingIdxRef.current !== null
-      ? patternPerformingIdxRef.current + 1
-      : patternStepIdxRef.current;
-
-    if (fromScratch) {
-      cubeRef.current?.syncStickers(createSolvedStickers());
-      setPatternStepIdx(0);
-      setPatternPerformingIdx(null);
-    }
+    const startIdx = fromScratch ? 0 : patternQueuedStepIdxRef.current;
+    const runId = ++patternRunIdRef.current;
+    clearPatternTimer();
+    patternQueuedStepIdxRef.current = startIdx;
     setPatternShowingFinal(false);
+    setPatternStepIdx(startIdx);
+    setPatternPerformingIdx(null);
+    // Sync strictly to exact ground-truth state before playing
+    cubeRef.current?.syncStickers(getStepStickersAt(moves, startIdx));
+    patternPlayingRef.current = true;
     setPatternPlaying(true);
 
-    const speedMult = patternSpeedRef.current;
-    clearPatternTimer();
-    if (fromScratch) {
-      patternTimerRef.current = window.setTimeout(() => {
-        patternTimerRef.current = null;
-        enqueuePatternSequenceFrom(moves, startIdx, speedMult);
-      }, 60);
-    } else {
-      enqueuePatternSequenceFrom(moves, startIdx, speedMult);
-    }
-  }, [clearPatternTimer, enqueuePatternSequenceFrom]);
+    patternTimerRef.current = window.setTimeout(() => {
+      patternTimerRef.current = null;
+      playPatternStepLoop(moves, startIdx, runId);
+    }, fromScratch ? 120 : 40);
+  }, [clearPatternTimer, getStepStickersAt, playPatternStepLoop]);
 
-  const handleChangePatternSpeed = useCallback(
-    (nextSpeed: number) => {
-      patternSpeedRef.current = nextSpeed;
-      setPatternSpeed(nextSpeed);
-      const pattern = selectedPatternRef.current;
-      if (patternPlayingRef.current && pattern?.alg) {
-        const moves = parseAlgorithm(pattern.alg);
-        cubeRef.current?.clearQueue();
-        const nextIdx =
-          patternPerformingIdxRef.current !== null
-            ? patternPerformingIdxRef.current + 1
-            : patternStepIdxRef.current;
-        enqueuePatternSequenceFrom(moves, nextIdx, nextSpeed);
-      }
-    },
-    [enqueuePatternSequenceFrom]
-  );
+  const handleChangePatternSpeed = useCallback((nextSpeed: number) => {
+    patternSpeedRef.current = nextSpeed;
+    setPatternSpeed(nextSpeed);
+  }, []);
 
   const handlePatternStepForward = useCallback(() => {
     const pattern = selectedPatternRef.current;
-    if (!pattern || !pattern.alg || patternPlayingRef.current) return;
+    if (!pattern || !pattern.alg) return;
     const moves = parseAlgorithm(pattern.alg);
     if (moves.length === 0) return;
-    const speedMult = patternSpeedRef.current;
+
+    // Cancel any active playback and bump run token so stale callbacks are ignored
+    const runId = ++patternRunIdRef.current;
+    clearPatternTimer();
+    patternPlayingRef.current = false;
+    setPatternPlaying(false);
 
     if (patternShowingFinalRef.current) {
-      clearPatternTimer();
-      cubeRef.current?.syncStickers(createSolvedStickers());
+      // Starting from final preview -> reset to solved (0) and step smoothly into move 0
+      patternShowingFinalRef.current = false;
       setPatternShowingFinal(false);
+      patternQueuedStepIdxRef.current = 1;
       setPatternStepIdx(0);
+      setPatternPerformingIdx(null);
+      cubeRef.current?.syncStickers(createSolvedStickers());
       patternTimerRef.current = window.setTimeout(() => {
         patternTimerRef.current = null;
+        if (runId !== patternRunIdRef.current) return;
         cubeRef.current?.enqueueMove(moves[0], {
-          speedMult,
-          onStart: () => setPatternPerformingIdx(0),
+          speedMult: patternSpeedRef.current,
+          onStart: () => {
+            if (runId !== patternRunIdRef.current) return;
+            setPatternPerformingIdx(0);
+          },
           onComplete: () => {
+            if (runId !== patternRunIdRef.current) return;
             setPatternStepIdx(1);
-            setPatternPerformingIdx((prev) => (prev === 0 ? null : prev));
+            setPatternPerformingIdx(null);
+            if (moves.length === 1) {
+              cubeAudio.playSolvedChord();
+              cubeAudio.playPartyPopper();
+              popperRef.current?.trigger();
+              cubeRef.current?.triggerConfettiBurst();
+            }
           },
         });
-      }, 50);
+      }, 60);
       return;
     }
 
-    const idx = patternStepIdxRef.current;
+    const idx = Math.max(0, patternQueuedStepIdxRef.current);
     if (idx >= moves.length) return;
+
+    // Always snap strictly to ground-truth state at idx so rapid taps or pauses NEVER scramble
+    cubeRef.current?.syncStickers(getStepStickersAt(moves, idx));
+    patternQueuedStepIdxRef.current = idx + 1;
+    setPatternStepIdx(idx);
+    setPatternPerformingIdx(null);
+
     cubeRef.current?.enqueueMove(moves[idx], {
-      speedMult,
-      onStart: () => setPatternPerformingIdx(idx),
+      speedMult: patternSpeedRef.current,
+      onStart: () => {
+        if (runId !== patternRunIdRef.current) return;
+        setPatternPerformingIdx(idx);
+      },
       onComplete: () => {
+        if (runId !== patternRunIdRef.current) return;
         setPatternStepIdx(idx + 1);
-        setPatternPerformingIdx((prev) => (prev === idx ? null : prev));
+        setPatternPerformingIdx(null);
+        if (idx === moves.length - 1) {
+          cubeAudio.playSolvedChord();
+          cubeAudio.playPartyPopper();
+          popperRef.current?.trigger();
+          cubeRef.current?.triggerConfettiBurst();
+        }
       },
     });
-  }, [clearPatternTimer]);
+  }, [clearPatternTimer, getStepStickersAt]);
 
   const handlePatternStepBack = useCallback(() => {
     const pattern = selectedPatternRef.current;
-    if (!pattern || !pattern.alg || patternPlayingRef.current || patternShowingFinalRef.current) {
-      return;
-    }
+    if (!pattern || !pattern.alg) return;
     const moves = parseAlgorithm(pattern.alg);
-    const idx = patternStepIdxRef.current;
-    if (idx <= 0) return;
-    const undoIdx = idx - 1;
+    if (moves.length === 0) return;
+
+    const runId = ++patternRunIdRef.current;
+    clearPatternTimer();
+    patternPlayingRef.current = false;
+    setPatternPlaying(false);
+
+    const cur = patternShowingFinalRef.current
+      ? moves.length
+      : Math.max(0, Math.min(moves.length, patternQueuedStepIdxRef.current));
+    if (cur <= 0) return;
+
+    const undoIdx = cur - 1;
+    patternShowingFinalRef.current = false;
+    setPatternShowingFinal(false);
+    // Always snap strictly to exact state at `cur` before inverting moves[undoIdx]
+    cubeRef.current?.syncStickers(getStepStickersAt(moves, cur));
+    patternQueuedStepIdxRef.current = undoIdx;
+    setPatternStepIdx(cur);
+    setPatternPerformingIdx(null);
+
     const inv = invertMove(moves[undoIdx]);
     cubeRef.current?.enqueueMove(inv, {
       speedMult: patternSpeedRef.current,
-      onStart: () => setPatternPerformingIdx(undoIdx),
+      onStart: () => {
+        if (runId !== patternRunIdRef.current) return;
+        setPatternPerformingIdx(undoIdx);
+      },
       onComplete: () => {
+        if (runId !== patternRunIdRef.current) return;
         setPatternStepIdx(undoIdx);
-        setPatternPerformingIdx((prev) => (prev === undoIdx ? null : prev));
+        setPatternPerformingIdx(null);
       },
     });
-  }, []);
+  }, [clearPatternTimer, getStepStickersAt]);
 
   // Prepare 3D cube when switching tabs (always play piece-by-piece drop-in on 3D views)
   const handleSelectTab = useCallback(
     (tab: AppTab) => {
       const prevTab = activeTabRef.current;
+      patternRunIdRef.current++;
+      creatorPreviewRunIdRef.current++;
       clearPatternTimer();
+      clearCreatorPreviewTimer();
+      setCreatorPreviewPlaying(false);
+      setCreatorPreviewActiveIdx(null);
+      setIsCreatingPattern(false);
       setSolvePlaying(false);
       setSolvePerformingIdx(null);
       setSolverStickers(solverStickersRef.current);
       setPatternPlaying(false);
       setPatternPerformingIdx(null);
+      patternQueuedStepIdxRef.current = 0;
       cubeRef.current?.clearQueue();
       activeTabRef.current = tab;
       setActiveTab(tab);
-      if (tab === 'patterns' || tab === 'algorithms' || tab === 'stats') {
+      if (tab === 'patterns' || tab === 'algorithms' || tab === 'stats' || tab === 'connections') {
         setIsCubeMaximized(false);
+      }
+      if (tab !== 'create-video' && studioStage === 'running') {
+        handleCancelStudioRun();
       }
       if (tab === 'play') {
         cubeRef.current?.syncStickers(stickersRef.current);
+        cubeRef.current?.setCameraPreset('iso');
+        cubeRef.current?.playDropIn();
+      } else if (tab === 'create-video') {
+        cubeRef.current?.syncStickers(createSolvedStickers());
         cubeRef.current?.setCameraPreset('iso');
         cubeRef.current?.playDropIn();
       } else if (tab === 'solver') {
@@ -721,7 +1248,16 @@ export default function App() {
         syncDisplayState(state, true);
       }
     },
-    [clearPatternTimer, syncDisplayState, practiceCase, guideIdx, liveGuideSteps]
+    [
+      clearPatternTimer,
+      clearCreatorPreviewTimer,
+      handleCancelStudioRun,
+      studioStage,
+      syncDisplayState,
+      practiceCase,
+      guideIdx,
+      liveGuideSteps,
+    ]
   );
 
   // Called whenever a 3D animated turn finishes (either via button, keyboard, or drag!)
@@ -873,12 +1409,28 @@ export default function App() {
     cubeRef.current?.enqueueMoves(res.moves, { speedMult: 1.5 });
   }, []);
 
-  // ---- Solver Handlers ----
+  // ---- Solver & Pattern Creator Paint Handler ----
   const handlePaintSticker = useCallback(
     (pos: Vec3, normal: Vec3, color?: CubeColor) => {
       // Protect center stickers from accidental recoloring to preserve standard color scheme
       const isCenter = Math.abs(pos.x) + Math.abs(pos.y) + Math.abs(pos.z) === 1;
       if (isCenter) return;
+
+      if (activeTabRef.current === 'patterns' && isCreatingPatternRef.current) {
+        const col = (color && color !== 'BLANK' ? color : creatorColor) as PaintedColor;
+        const prev = creatorStickersRef.current;
+        const currentCol = getStickerColorAt(prev, pos, normal);
+        if (currentCol === col) return;
+        const next = setStickerColorAt(prev, pos, normal, col);
+        setCreatorHistory((h) => [...h.slice(-60), prev]);
+        creatorStickersRef.current = next;
+        setCreatorStickers(next);
+        setCreatorGenError(null);
+        cubeRef.current?.syncStickers(next);
+        cubeAudio.playTurn(0.5);
+        return;
+      }
+
       solveReqIdRef.current++;
       setSolverBusy(false);
       const col = color ?? activePaintColor;
@@ -892,7 +1444,342 @@ export default function App() {
       setSolvePlaying(false);
       cubeAudio.playTurn(0.5);
     },
-    [activePaintColor, applySolverHardState]
+    [activePaintColor, applySolverHardState, creatorColor]
+  );
+
+  // ---- Admin Pattern Creator Wizard Handlers ----
+  const handleStartCreatePattern = useCallback(() => {
+    if (!isAdmin) return;
+    patternRunIdRef.current++;
+    creatorPreviewRunIdRef.current++;
+    clearPatternTimer();
+    clearCreatorPreviewTimer();
+    setSelectedPattern(null);
+    setPatternPlaying(false);
+    setPatternPerformingIdx(null);
+    setIsCubeMaximized(false);
+    const fresh = createSolvedStickers();
+    creatorStickersRef.current = fresh;
+    setCreatorStickers(fresh);
+    setCreatorHistory([]);
+    setCreatorPaintMode(true);
+    setCreatorColor('R');
+    setCreatorStep(1);
+    setCreatorGenerating(false);
+    setCreatorGenError(null);
+    setCreatorMoves([]);
+    setCreatorDurationMs(0);
+    setCreatorPreviewIdx(0);
+    creatorPreviewStepRef.current = 0;
+    setCreatorPreviewActiveIdx(null);
+    setCreatorPreviewPlaying(false);
+    setCreatorSaveError(null);
+    setIsCreatingPattern(true);
+    cubeRef.current?.clearQueue();
+    cubeRef.current?.syncStickers(fresh);
+    cubeRef.current?.setCameraPreset('iso');
+    cubeRef.current?.playDropIn();
+  }, [isAdmin, clearPatternTimer, clearCreatorPreviewTimer]);
+
+  const handleCancelCreatePattern = useCallback(() => {
+    creatorPreviewRunIdRef.current++;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(false);
+    setCreatorPreviewActiveIdx(null);
+    setIsCreatingPattern(false);
+    setIsCubeMaximized(false);
+    cubeRef.current?.clearQueue();
+  }, [clearCreatorPreviewTimer]);
+
+  const handleCreatorUndo = useCallback(() => {
+    setCreatorHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      creatorStickersRef.current = last;
+      setCreatorStickers(last);
+      setCreatorGenError(null);
+      cubeRef.current?.syncStickers(last);
+      return prev.slice(0, -1);
+    });
+  }, []);
+
+  const handleCreatorResetSolved = useCallback(() => {
+    const fresh = createSolvedStickers();
+    setCreatorHistory((prev) => [...prev.slice(-60), creatorStickersRef.current]);
+    creatorStickersRef.current = fresh;
+    setCreatorStickers(fresh);
+    setCreatorGenError(null);
+    cubeRef.current?.syncStickers(fresh);
+  }, []);
+
+  const playCreatorPreviewLoop = useCallback(
+    (runId: number, idx: number, moves: string[]) => {
+      if (runId !== creatorPreviewRunIdRef.current || !creatorPreviewPlayingRef.current) return;
+      if (idx >= moves.length) {
+        setCreatorPreviewPlaying(false);
+        setCreatorPreviewActiveIdx(null);
+        setCreatorPreviewIdx(moves.length);
+        creatorPreviewStepRef.current = moves.length;
+        cubeAudio.playSolvedChord();
+        return;
+      }
+      creatorPreviewStepRef.current = idx + 1;
+      setCreatorPreviewIdx(idx);
+      setCreatorPreviewActiveIdx(null);
+      cubeRef.current?.syncStickers(applyMovesToStickers(createSolvedStickers(), moves.slice(0, idx)));
+      cubeRef.current?.enqueueMove(moves[idx], {
+        speedMult: 0.65,
+        onStart: () => {
+          if (runId !== creatorPreviewRunIdRef.current) return;
+          setCreatorPreviewActiveIdx(idx);
+        },
+        onComplete: () => {
+          if (runId !== creatorPreviewRunIdRef.current) return;
+          setCreatorPreviewIdx(idx + 1);
+          setCreatorPreviewActiveIdx(null);
+          if (!creatorPreviewPlayingRef.current) return;
+          if (idx === moves.length - 1) {
+            setCreatorPreviewPlaying(false);
+            cubeAudio.playSolvedChord();
+            return;
+          }
+          creatorPreviewTimerRef.current = window.setTimeout(() => {
+            creatorPreviewTimerRef.current = null;
+            playCreatorPreviewLoop(runId, idx + 1, moves);
+          }, 420);
+        },
+      });
+    },
+    []
+  );
+
+  const handleCreatorGenerateSteps = useCallback(async () => {
+    const snapshot = creatorStickersRef.current;
+    if (isCubeSolved(snapshot)) {
+      setCreatorGenError('Draw a pattern on the cube first before generating steps.');
+      return;
+    }
+    setCreatorGenError(null);
+    setCreatorGenerating(true);
+    try {
+      const res = await solveCubeAsync(snapshot);
+      if (!res.valid) {
+        setCreatorGenError(res.error ?? 'This cube state cannot be created with legal moves.');
+        setCreatorGenerating(false);
+        return;
+      }
+      // Invert the solve sequence so applying it to a SOLVED cube creates the drawn pattern
+      const patternAlg = invertAlgorithm(res.moves);
+      const testState = applyMovesToStickers(createSolvedStickers(), patternAlg);
+      if (!stickersMatchExactly(testState, snapshot)) {
+        setCreatorGenError('Could not verify pattern algorithm. Please check painted stickers.');
+        setCreatorGenerating(false);
+        return;
+      }
+      setCreatorMoves(patternAlg);
+      setCreatorDurationMs(res.durationMs);
+      setCreatorPreviewIdx(patternAlg.length);
+      creatorPreviewStepRef.current = patternAlg.length;
+      setCreatorPreviewActiveIdx(null);
+      setCreatorPreviewPlaying(false);
+      setCreatorStep(2);
+      cubeRef.current?.clearQueue();
+      cubeRef.current?.syncStickers(testState);
+    } catch (err) {
+      setCreatorGenError(
+        err instanceof Error ? err.message : 'Failed to generate steps for this pattern.'
+      );
+    } finally {
+      setCreatorGenerating(false);
+    }
+  }, []);
+
+  const handleCreatorBackToDraw = useCallback(() => {
+    creatorPreviewRunIdRef.current++;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(false);
+    setCreatorPreviewActiveIdx(null);
+    cubeRef.current?.clearQueue();
+    cubeRef.current?.syncStickers(creatorStickersRef.current);
+    setCreatorStep(1);
+  }, [clearCreatorPreviewTimer]);
+
+  const handleCreatorPreviewResetSolved = useCallback(() => {
+    creatorPreviewRunIdRef.current++;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(false);
+    setCreatorPreviewActiveIdx(null);
+    setCreatorPreviewIdx(0);
+    creatorPreviewStepRef.current = 0;
+    cubeRef.current?.clearQueue();
+    cubeRef.current?.syncStickers(createSolvedStickers());
+  }, [clearCreatorPreviewTimer]);
+
+  const handleCreatorPreviewJumpToStep = useCallback(
+    (targetIdx: number) => {
+      creatorPreviewRunIdRef.current++;
+      clearCreatorPreviewTimer();
+      setCreatorPreviewPlaying(false);
+      setCreatorPreviewActiveIdx(null);
+      const clamped = Math.max(0, Math.min(creatorMoves.length, targetIdx));
+      setCreatorPreviewIdx(clamped);
+      creatorPreviewStepRef.current = clamped;
+      cubeRef.current?.clearQueue();
+      cubeRef.current?.syncStickers(
+        applyMovesToStickers(createSolvedStickers(), creatorMoves.slice(0, clamped))
+      );
+    },
+    [clearCreatorPreviewTimer, creatorMoves]
+  );
+
+  const handleCreatorPreviewPlayPause = useCallback(() => {
+    if (creatorMoves.length === 0) return;
+    if (creatorPreviewPlayingRef.current) {
+      creatorPreviewRunIdRef.current++;
+      clearCreatorPreviewTimer();
+      setCreatorPreviewPlaying(false);
+      setCreatorPreviewActiveIdx(null);
+      const cur = Math.max(0, Math.min(creatorMoves.length, creatorPreviewStepRef.current));
+      setCreatorPreviewIdx(cur);
+      cubeRef.current?.clearQueue();
+      cubeRef.current?.syncStickers(
+        applyMovesToStickers(createSolvedStickers(), creatorMoves.slice(0, cur))
+      );
+      return;
+    }
+    const startIdx = creatorPreviewStepRef.current >= creatorMoves.length ? 0 : creatorPreviewStepRef.current;
+    const runId = ++creatorPreviewRunIdRef.current;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(true);
+    creatorPreviewPlayingRef.current = true;
+    cubeRef.current?.clearQueue();
+    playCreatorPreviewLoop(runId, startIdx, creatorMoves);
+  }, [clearCreatorPreviewTimer, creatorMoves, playCreatorPreviewLoop]);
+
+  const handleCreatorPreviewStepForward = useCallback(() => {
+    if (creatorMoves.length === 0) return;
+    const runId = ++creatorPreviewRunIdRef.current;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(false);
+    const idx = Math.max(0, creatorPreviewStepRef.current);
+    if (idx >= creatorMoves.length) return;
+    cubeRef.current?.syncStickers(
+      applyMovesToStickers(createSolvedStickers(), creatorMoves.slice(0, idx))
+    );
+    creatorPreviewStepRef.current = idx + 1;
+    setCreatorPreviewIdx(idx);
+    setCreatorPreviewActiveIdx(null);
+    cubeRef.current?.enqueueMove(creatorMoves[idx], {
+      speedMult: 0.7,
+      onStart: () => {
+        if (runId !== creatorPreviewRunIdRef.current) return;
+        setCreatorPreviewActiveIdx(idx);
+      },
+      onComplete: () => {
+        if (runId !== creatorPreviewRunIdRef.current) return;
+        setCreatorPreviewIdx(idx + 1);
+        setCreatorPreviewActiveIdx(null);
+      },
+    });
+  }, [clearCreatorPreviewTimer, creatorMoves]);
+
+  const handleCreatorPreviewStepBack = useCallback(() => {
+    if (creatorMoves.length === 0) return;
+    const runId = ++creatorPreviewRunIdRef.current;
+    clearCreatorPreviewTimer();
+    setCreatorPreviewPlaying(false);
+    const cur = Math.max(0, Math.min(creatorMoves.length, creatorPreviewStepRef.current));
+    if (cur <= 0) return;
+    const undoIdx = cur - 1;
+    cubeRef.current?.syncStickers(
+      applyMovesToStickers(createSolvedStickers(), creatorMoves.slice(0, cur))
+    );
+    creatorPreviewStepRef.current = undoIdx;
+    setCreatorPreviewIdx(cur);
+    setCreatorPreviewActiveIdx(null);
+    cubeRef.current?.enqueueMove(invertMove(creatorMoves[undoIdx]), {
+      speedMult: 0.7,
+      onStart: () => {
+        if (runId !== creatorPreviewRunIdRef.current) return;
+        setCreatorPreviewActiveIdx(undoIdx);
+      },
+      onComplete: () => {
+        if (runId !== creatorPreviewRunIdRef.current) return;
+        setCreatorPreviewIdx(undoIdx);
+        setCreatorPreviewActiveIdx(null);
+      },
+    });
+  }, [clearCreatorPreviewTimer, creatorMoves]);
+
+  const handleSaveCustomPattern = useCallback(
+    async (data: {
+      name: string;
+      category: string;
+      isNewCategory: boolean;
+      region?: 'Asia' | 'Europe' | 'Americas' | 'Africa' | 'Oceania';
+      description: string;
+    }) => {
+      if (!user || !isAdmin) {
+        setCreatorSaveError('Only the verified admin account can publish patterns.');
+        return;
+      }
+      setCreatorSaveError(null);
+      setCreatorSaving(true);
+      try {
+        const front = extractFrontColors(creatorStickersRef.current);
+        const maxOrder = livePatterns.reduce(
+          (max, p, idx) => Math.max(max, typeof p.order === 'number' ? p.order : idx),
+          livePatterns.length
+        );
+        const saved = await saveCustomPatternToFirestore({
+          adminUid: user.uid,
+          name: data.name,
+          category: data.category,
+          isNewCategory: data.isNewCategory,
+          existingCategoryCount: customCategories.length,
+          region: data.region,
+          front,
+          alg: creatorMoves.join(' '),
+          description: data.description,
+          nextOrder: Math.min(4999, maxOrder + 1),
+        });
+        creatorPreviewRunIdRef.current++;
+        clearCreatorPreviewTimer();
+        setCreatorPreviewPlaying(false);
+        setIsCreatingPattern(false);
+        setCreatorStep(1);
+        setSelectedPattern(saved.pattern);
+        setPatternStepIdx(0);
+        setPatternShowingFinal(true);
+        patternShowingFinalRef.current = true;
+        cubeRef.current?.clearQueue();
+        cubeRef.current?.syncStickers(
+          applyMovesToStickers(createSolvedStickers(), creatorMoves)
+        );
+        cubeRef.current?.playDropIn();
+      } catch (err) {
+        setCreatorSaveError(
+          err instanceof Error ? err.message : 'Failed to publish pattern to database.'
+        );
+      } finally {
+        setCreatorSaving(false);
+      }
+    },
+    [user, isAdmin, livePatterns, customCategories.length, creatorMoves, clearCreatorPreviewTimer]
+  );
+
+  const handleDeleteCustomPattern = useCallback(
+    async (patternId: string) => {
+      if (!isAdmin) return;
+      try {
+        await deletePatternFromFirestore(patternId);
+        setSelectedPattern(null);
+        setIsCubeMaximized(false);
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Failed to delete pattern.');
+      }
+    },
+    [isAdmin, setSyncError]
   );
 
   const handleClearSolver = useCallback(() => {
@@ -1226,10 +2113,11 @@ export default function App() {
   const show3DStage =
     activeTab === 'play' ||
     activeTab === 'solver' ||
-    (activeTab === 'patterns' && selectedPattern !== null) ||
+    (activeTab === 'patterns' && (selectedPattern !== null || isCreatingPattern)) ||
     activeTab === 'practice' ||
     activeTab === 'finger-tricks' ||
-    activeTab === 'guide';
+    activeTab === 'guide' ||
+    (isAdmin && activeTab === 'create-video');
 
   useEffect(() => {
     if (!show3DStage && isRecording) {
@@ -1238,14 +2126,31 @@ export default function App() {
   }, [isRecording, show3DStage, stopRecording]);
 
   const cubeInteractiveMode: 'play' | 'paint' | 'view' =
-    activeTab === 'solver' && paintMode
+    (activeTab === 'solver' && paintMode) ||
+    (activeTab === 'patterns' && isCreatingPattern && creatorStep === 1 && creatorPaintMode)
       ? 'paint'
       : activeTab === 'play' ||
-        activeTab === 'patterns' ||
         activeTab === 'practice' ||
         (activeTab === 'solver' && !paintMode)
       ? 'play'
       : 'view';
+
+  const creatorAvailableCategories = (() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const add = (val: string) => {
+      const t = val.trim();
+      if (!t || t === 'All') return;
+      const k = t.toLowerCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(t);
+    };
+    for (const c of PATTERN_CATEGORIES) add(c);
+    for (const c of customCategories) add(c.name);
+    for (const p of livePatterns) add(p.category);
+    return out;
+  })();
 
   const isSolvedNow = isCubeSolved(stickers);
 
@@ -1291,7 +2196,14 @@ export default function App() {
               theme={prefs.theme}
               speed={prefs.speed}
               interactiveMode={cubeInteractiveMode}
-              initialStickers={activeTab === 'solver' ? solverStickers : stickers}
+              fullPreview={isCubeMaximized}
+              initialStickers={
+                activeTab === 'solver'
+                  ? solverStickers
+                  : activeTab === 'patterns' && isCreatingPattern
+                  ? creatorStickers
+                  : stickers
+              }
               onMoveApplied={handleMoveApplied}
               onQueueEmpty={handleQueueEmpty}
               onStickerPicked={(pos, normal) => handlePaintSticker(pos, normal)}
@@ -1319,19 +2231,30 @@ export default function App() {
                     Rebuild Cube
                   </button>
                 </div>
+              ) : activeTab === 'patterns' && isCreatingPattern ? (
+                <button
+                  type="button"
+                  onClick={handleCancelCreatePattern}
+                  className="clay-btn pointer-events-auto flex items-center gap-1.5 px-3 py-2 text-[12px] rounded-2xl cursor-pointer shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  <span>Cancel</span>
+                </button>
               ) : activeTab === 'patterns' && selectedPattern !== null ? (
                 <button
                   type="button"
                   onClick={handlePatternBack}
-                  className="clay-btn pointer-events-auto flex items-center gap-1.5 px-3.5 py-2 text-[12px] rounded-2xl cursor-pointer"
+                  className="clay-btn pointer-events-auto flex items-center gap-1.5 px-3 py-2 text-[12px] rounded-2xl cursor-pointer shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2.5} />
-                  All Patterns
+                  <span className="hidden sm:inline">All Patterns</span>
+                  <span className="sm:hidden">All</span>
                 </button>
               ) : null}
 
-              {/* Top-right 3D Cube Video Recorder */}
-              <div className="flex flex-col items-end gap-2 shrink-0 pointer-events-none">
+              {/* Top-right 3D Cube Video Recorder — Admin Only */}
+              {isAdmin && (
+                <div className="ml-auto flex flex-col items-end gap-2 shrink-0 pointer-events-none">
                 <button
                   type="button"
                   disabled={isFinishing}
@@ -1428,7 +2351,8 @@ export default function App() {
                     </button>
                   </div>
                 )}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* Bottom overlay bar: Reload & Blast Game on bottom-left; Full Preview on bottom-right */}
@@ -1458,20 +2382,135 @@ export default function App() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setIsCubeMaximized((v) => !v)}
-                aria-label={isCubeMaximized ? 'Minimize cube preview' : 'Full cube preview'}
-                title={isCubeMaximized ? 'Exit full preview' : 'Full preview'}
-                className="clay-btn pointer-events-auto flex items-center justify-center p-2.5 rounded-2xl cursor-pointer"
-              >
-                {isCubeMaximized ? (
-                  <Minimize2 className="w-4 h-4" strokeWidth={2.4} />
-                ) : (
-                  <Maximize2 className="w-4 h-4" strokeWidth={2.4} />
+              <div className="flex items-center gap-2 pointer-events-none">
+                {isCubeMaximized && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFullTriggers((v) => !v)}
+                    aria-label={showFullTriggers ? 'Hide triggers' : 'Show triggers'}
+                    aria-pressed={!showFullTriggers}
+                    title={showFullTriggers ? 'Hide triggers' : 'Show triggers'}
+                    className={`pointer-events-auto flex items-center justify-center p-2.5 rounded-2xl cursor-pointer ${
+                      showFullTriggers ? 'clay-btn' : 'clay-btn-primary'
+                    }`}
+                  >
+                    {showFullTriggers ? (
+                      <EyeOff className="w-4 h-4" strokeWidth={2.4} />
+                    ) : (
+                      <Eye className="w-4 h-4" strokeWidth={2.4} />
+                    )}
+                  </button>
                 )}
-              </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsCubeMaximized((v) => !v)}
+                  aria-label={isCubeMaximized ? 'Minimize cube preview' : 'Full cube preview'}
+                  title={isCubeMaximized ? 'Exit full preview' : 'Full preview'}
+                  className="clay-btn pointer-events-auto flex items-center justify-center p-2.5 rounded-2xl cursor-pointer"
+                >
+                  {isCubeMaximized ? (
+                    <Minimize2 className="w-4 h-4" strokeWidth={2.4} />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" strokeWidth={2.4} />
+                  )}
+                </button>
+              </div>
             </div>
+
+            {isCubeMaximized && showFullTriggers && !blastState.active && !isCreatingPattern && (
+              <FullPreviewOverlay
+                activeTab={activeTab}
+                isBusy={isBusy}
+                onMove={(m) => executeMove(m)}
+                solverStickers={solverStickers}
+                paintMode={paintMode}
+                onTogglePaintMode={setPaintMode}
+                activePaintColor={activePaintColor}
+                onSelectColor={setActivePaintColor}
+                onRandomSolverScramble={handleRandomSolverScramble}
+                onClearSolver={handleClearSolver}
+                onSolve={handleRunSolver}
+                solverBusy={solverBusy}
+                solveResult={solveResult}
+                solveMoveIdx={solveMoveIdx}
+                solveActiveIdx={solvePerformingIdx}
+                solveSpeed={solveSpeed}
+                onChangeSolveSpeed={handleChangeSolveSpeed}
+                solvePlaying={solvePlaying}
+                onSolvePlayPause={handleSolvePlayPause}
+                onSolveStepBack={stepSolveBack}
+                onSolveStepForward={stepSolveForward}
+                onSolveJumpToStart={handleSolveJumpToStart}
+                selectedPattern={selectedPattern}
+                patternStepIdx={patternStepIdx}
+                patternActiveIdx={patternPerformingIdx}
+                patternSpeed={patternSpeed}
+                onChangePatternSpeed={handleChangePatternSpeed}
+                patternPlaying={patternPlaying}
+                patternShowingFinal={patternShowingFinal}
+                onPatternStartPause={handlePatternStartPause}
+                onPatternStepBack={handlePatternStepBack}
+                onPatternStepForward={handlePatternStepForward}
+                onPatternShowFinal={handlePatternShowFinal}
+                onPatternReplay={() => {
+                  if (selectedPattern) handleOpenPattern(selectedPattern);
+                }}
+                onPatternJumpToStep={handlePatternJumpToStep}
+                practiceCase={practiceCase}
+                learnedIds={learnedIds}
+                favoriteIds={favoriteIds}
+                onToggleLearned={(id) => toggleInList(setLearnedIds, 'learnedIds', id)}
+                onToggleFavorite={(id) => toggleInList(setFavoriteIds, 'favoriteIds', id)}
+                onPracticeReset={() => loadAlgCaseOn3D(practiceCase)}
+                onPracticePlay={() => {
+                  clearPatternTimer();
+                  cubeRef.current?.clearQueue();
+                  const setup = invertAlgorithm(practiceCase.alg);
+                  syncDisplayState(applyMovesToStickers(createSolvedStickers(), setup));
+                  demoTimerRef.current = window.setTimeout(() => {
+                    demoTimerRef.current = null;
+                    cubeRef.current?.enqueueMoves(parseAlgorithm(practiceCase.alg), {
+                      speedMult: 0.85,
+                    });
+                  }, 150);
+                }}
+                fingerTricks={liveFingerTricks}
+                activeTrickLessonId={activeTrickLessonId}
+                trickStepIdx={trickStepIdx}
+                onSelectTrickLesson={handleSelectTrickLesson}
+                onTrickStepChange={setTrickStepIdx}
+                onPerformTrickMove={handlePerformTrickMove}
+                onPlayFullTrick={handlePlayFullTrick}
+                guideSteps={liveGuideSteps}
+                guideIdx={guideIdx}
+                guideDone={guideDone}
+                onSelectGuideStep={handleSelectGuideStep}
+                onDemoGuideStep={handleDemoGuideStep}
+                onResetGuideStep={(step) => {
+                  clearPatternTimer();
+                  cubeRef.current?.clearQueue();
+                  const state = step.setupAlg
+                    ? applyMovesToStickers(createSolvedStickers(), step.setupAlg)
+                    : createSolvedStickers();
+                  syncDisplayState(state);
+                }}
+                onToggleGuideDone={(stepNum) =>
+                  setGuideDone((prev) => {
+                    const next = prev.includes(stepNum)
+                      ? prev.filter((x) => x !== stepNum)
+                      : [...prev, stepNum];
+                    const uid = cloudReadyUidRef.current;
+                    if (uid) {
+                      void updateUserProgressInCloud(uid, { guideDone: next }).catch((err) => {
+                        setSyncError(err instanceof Error ? err.message : 'Failed to sync guide.');
+                      });
+                    }
+                    return next;
+                  })
+                }
+              />
+            )}
           </div>
 
           {/* Right Sidebars (Desktop) / Bottom Sheets (Mobile) for 3D Stage Tabs */}
@@ -1495,11 +2534,59 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'patterns' && selectedPattern === null && (
-            <PatternsGallery onOpenPattern={handleOpenPattern} />
+          {activeTab === 'patterns' && selectedPattern === null && !isCreatingPattern && (
+            <PatternsGallery
+              onOpenPattern={handleOpenPattern}
+              onCreatePattern={handleStartCreatePattern}
+            />
           )}
 
-          {!isCubeMaximized && activeTab === 'patterns' && selectedPattern !== null && (
+          {!isCubeMaximized && activeTab === 'patterns' && isCreatingPattern && (
+            <PatternCreatorPanel
+              step={creatorStep}
+              stickers={creatorStickers}
+              frontPreview={extractFrontColors(creatorStickers)}
+              paintMode={creatorPaintMode}
+              onTogglePaintMode={setCreatorPaintMode}
+              activeColor={creatorColor}
+              onSelectColor={setCreatorColor}
+              canUndo={creatorHistory.length > 0}
+              onUndo={handleCreatorUndo}
+              onResetSolved={handleCreatorResetSolved}
+              generating={creatorGenerating}
+              generateError={creatorGenError}
+              generatedMoves={creatorMoves}
+              generatedDurationMs={creatorDurationMs}
+              previewStepIdx={creatorPreviewIdx}
+              previewActiveIdx={creatorPreviewActiveIdx}
+              previewPlaying={creatorPreviewPlaying}
+              onPreviewPlayPause={handleCreatorPreviewPlayPause}
+              onPreviewStepBack={handleCreatorPreviewStepBack}
+              onPreviewStepForward={handleCreatorPreviewStepForward}
+              onPreviewJumpToStep={handleCreatorPreviewJumpToStep}
+              onPreviewResetSolved={handleCreatorPreviewResetSolved}
+              onNextFromDraw={handleCreatorGenerateSteps}
+              onBackToDraw={handleCreatorBackToDraw}
+              onNextFromSteps={() => {
+                creatorPreviewRunIdRef.current++;
+                clearCreatorPreviewTimer();
+                setCreatorPreviewPlaying(false);
+                setCreatorSaveError(null);
+                setCreatorStep(3);
+              }}
+              onBackToSteps={() => {
+                setCreatorSaveError(null);
+                setCreatorStep(2);
+              }}
+              onCancel={handleCancelCreatePattern}
+              availableCategories={creatorAvailableCategories}
+              onSavePattern={handleSaveCustomPattern}
+              saving={creatorSaving}
+              saveError={creatorSaveError}
+            />
+          )}
+
+          {!isCubeMaximized && activeTab === 'patterns' && selectedPattern !== null && !isCreatingPattern && (
             <PatternPlayerPanel
               pattern={selectedPattern}
               stepIdx={patternStepIdx}
@@ -1524,6 +2611,8 @@ export default function App() {
                 cubeRef.current?.syncStickers(createSolvedStickers());
                 cubeRef.current?.playDropIn();
               }}
+              canDelete={isAdmin && Boolean(selectedPattern.isCustom)}
+              onDeletePattern={handleDeleteCustomPattern}
             />
           )}
 
@@ -1627,7 +2716,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'stats' && (
+        {activeTab === 'stats' && !isAdmin && (
           <StatsView
             solves={solves}
             learnedIds={learnedIds}
@@ -1652,9 +2741,44 @@ export default function App() {
             }}
           />
         )}
+
+        {!isCubeMaximized && isAdmin && activeTab === 'create-video' && (
+          <CreateVideoPanel
+            stage={studioStage}
+            runPhase={studioRunPhase}
+            aspect={studioAspect}
+            onChangeAspect={setStudioAspect}
+            idea={studioIdea}
+            onChangeIdea={setStudioIdea}
+            imagePreview={studioImagePreview}
+            imageName={studioImageName}
+            onSelectImage={handleSelectStudioImage}
+            patterns={livePatterns}
+            customCategories={customCategories.map((c) => c.name)}
+            selectedPattern={studioSelectedPattern}
+            onSelectPattern={setStudioSelectedPattern}
+            error={studioError}
+            aiProvider={studioAiProvider}
+            fallbackUsed={studioFallbackUsed}
+            plan={studioPlan}
+            activeMoveIdx={studioActiveMoveIdx}
+            completedMoves={studioCompletedMoves}
+            recordedVideo={studioVideo}
+            thumbnail={studioThumb}
+            onStartCreate={() => void startStudioProduction()}
+            onCancelRun={handleCancelStudioRun}
+            onApproveVideo={() => setStudioStage('publish')}
+            onRedoVideo={() => void startStudioProduction(studioPlan ?? undefined)}
+            onUpdatePlan={setStudioPlan}
+            onOpenConnections={() => handleSelectTab('connections')}
+            onResetStudio={handleResetStudio}
+          />
+        )}
+
+        {isAdmin && activeTab === 'connections' && <ConnectionsView />}
       </main>
 
-      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} />
+      <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} isAdmin={isAdmin} />
 
       {/* Inline Claymorphism Video Preview Modal for Recorded 3D Cube Clip */}
       {showVideoPreview && recordedClip && (
