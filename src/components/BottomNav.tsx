@@ -51,7 +51,7 @@ interface AppHeaderProps {
 /** Minimal clean top brand bar with optional right-side profile control */
 export function AppHeader({ onSelectHome, rightSlot }: AppHeaderProps) {
   return (
-    <header className="clay-header h-[56px] shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 z-30">
+    <header className="clay-header fixed top-0 left-0 right-0 h-[56px] flex items-center justify-between gap-3 px-4 sm:px-6 z-30">
       <button
         type="button"
         onClick={onSelectHome}
@@ -98,7 +98,7 @@ export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNav
 
   return (
     <nav
-      className="clay-bottom-nav shrink-0 z-30 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex items-center justify-center"
+      className="clay-bottom-nav fixed bottom-0 left-0 right-0 z-30 w-full px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] h-[calc(68px+env(safe-area-inset-bottom))] flex items-center justify-center overflow-hidden"
       aria-label="Main navigation"
     >
       <div className="w-full max-w-[660px] grid grid-cols-5 gap-1.5 sm:gap-2">
@@ -110,10 +110,10 @@ export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNav
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-2xl text-[10.5px] sm:text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap overflow-hidden ${
+              className={`relative min-w-0 min-h-[52px] flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-2xl text-[10.5px] sm:text-[11.5px] leading-tight font-bold transition-colors cursor-pointer touch-manipulation whitespace-nowrap overflow-hidden ${
                 active
                   ? 'clay-nav-active'
-                  : 'text-[#526179] hover:text-[#1F2937] hover:bg-white/45 active:scale-[0.95]'
+                  : 'text-[#526179] hover:text-[#1F2937] hover:bg-white/45 active:scale-[0.96]'
               }`}
             >
               <Icon className="w-[19px] h-[19px] shrink-0" strokeWidth={active ? 2.4 : 2} />
@@ -127,7 +127,7 @@ export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNav
         <button
           type="button"
           onClick={() => setPage((p) => (p === 0 ? 1 : 0))}
-          className="clay-btn relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-2xl text-[10.5px] sm:text-[11.5px] font-bold text-[#37465E] hover:text-[#B45A00] cursor-pointer whitespace-nowrap"
+          className="clay-btn relative min-w-0 min-h-[52px] flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-2xl text-[10.5px] sm:text-[11.5px] leading-tight font-bold text-[#37465E] hover:text-[#B45A00] cursor-pointer touch-manipulation whitespace-nowrap overflow-hidden"
           aria-label={page === 0 ? 'Show more tabs' : 'Show previous tabs'}
         >
           {page === 0 ? (
@@ -135,7 +135,7 @@ export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNav
           ) : (
             <ChevronLeft className="w-[19px] h-[19px] shrink-0" strokeWidth={2.4} />
           )}
-          <span>{page === 0 ? 'More' : 'Back'}</span>
+          <span className="truncate max-w-full">{page === 0 ? 'More' : 'Back'}</span>
         </button>
       </div>
     </nav>

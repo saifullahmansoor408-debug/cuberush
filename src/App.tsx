@@ -2155,7 +2155,7 @@ export default function App() {
   const isSolvedNow = isCubeSolved(stickers);
 
   return (
-    <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#E7ECF5] text-[#1F2937]">
+    <div className="h-full w-full overflow-hidden flex flex-col bg-[#E7ECF5] text-[#1F2937]">
       <AppHeader
         onSelectHome={() => handleSelectTab('play')}
         rightSlot={
@@ -2179,7 +2179,7 @@ export default function App() {
         }
       />
 
-      <main className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden relative">
+      <main className="flex-1 flex flex-col lg:flex-row min-h-0 h-full pt-[56px] pb-[calc(68px+env(safe-area-inset-bottom))] overflow-hidden relative">
           {/* Persistent live 3D Stage — stays mounted without tearing down WebGL */}
           <div
             className={`relative overflow-hidden bg-[#E7ECF5] ${
@@ -2187,7 +2187,7 @@ export default function App() {
                 ? 'hidden'
                 : isCubeMaximized
                 ? 'block w-full flex-1 h-full max-h-none min-h-0'
-                : 'block w-full h-[45dvh] min-h-[240px] max-h-[400px] shrink-0 lg:h-full lg:max-h-none lg:flex-1 lg:min-w-0'
+                : 'block w-full h-[45%] min-h-[240px] max-h-[400px] shrink-0 lg:h-full lg:max-h-none lg:flex-1 lg:min-w-0'
             }`}
           >
             <CubeCanvas
@@ -2820,7 +2820,7 @@ export default function App() {
                 autoPlay
                 playsInline
                 loop
-                className="w-full max-h-[60dvh] rounded-xl object-contain bg-[#111622]"
+                className="w-full max-h-[60vh] rounded-xl object-contain bg-[#111622]"
               />
             </div>
 

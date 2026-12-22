@@ -235,8 +235,8 @@
       }
     </style>
 
-    <script type="module" crossorigin src="./assets/index-C7GE5eJA.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D1xAt1Q7.css" />
+    <script type="module" crossorigin src="./assets/index-BB_1_PVQ.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-wbUrvsVe.css" />
   </head>
   <body class="bg-[#E7ECF5] text-[#1F2937] antialiased selection:bg-[#F59E0B]/30 selection:text-[#FDE68A]">
     <!-- Animated Launch Splash Screen -->
@@ -315,7 +315,7 @@
         window.setTimeout(function () {
           minDelayDone = true;
           maybeDismiss();
-        }, 1450);
+        }, 1100);
 
         if (!pageLoaded) {
           window.addEventListener('load', function () {
@@ -325,10 +325,16 @@
         }
 
         // Safety fallback so splash never blocks the app
-        window.setTimeout(dismissSplash, 3200);
+        window.setTimeout(dismissSplash, 2400);
 
-        // Register offline Service Worker on HTTP/HTTPS hosts
-        if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.protocol === 'http:')) {
+        // Register offline Service Worker on regular HTTP/HTTPS web hosts only (skip inside Android APK WebView)
+        var isAndroidWebView =
+          Boolean(window.CubeRushAndroid) || location.hostname === 'appassets.androidplatform.net';
+        if (
+          !isAndroidWebView &&
+          'serviceWorker' in navigator &&
+          (location.protocol === 'https:' || location.protocol === 'http:')
+        ) {
           window.addEventListener('load', function () {
             navigator.serviceWorker.register('./sw.js').catch(function () {});
           });

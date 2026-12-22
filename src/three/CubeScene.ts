@@ -360,13 +360,13 @@ export class CubeScene {
     this.isSoftwareGl = (() => {
       try {
         const gl = this.renderer.getContext();
-        if (!gl) return true;
+        if (!gl) return false;
         const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-        const gpu = String(gl.getParameter(param) || '');
-        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+        if (!ext) return false;
+        const gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+        return /SwiftShader|llvmpipe|softpipe|Basic Render/i.test(gpu);
       } catch {
-        return true;
+        return false;
       }
     })();
 
@@ -388,13 +388,17 @@ export class CubeScene {
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
-    // Low-intensity studio RoomEnvironment so saturated colors never wash out
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environment = envTex;
-    this.scene.environmentIntensity = 0.22;
-    this.disposables.push(envTex);
-    pmrem.dispose();
+    // Low-intensity studio RoomEnvironment so saturated colors never wash out (guarded for older mobile GPUs)
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environment = envTex;
+      this.scene.environmentIntensity = 0.22;
+      this.disposables.push(envTex);
+      pmrem.dispose();
+    } catch {
+      this.scene.environment = null;
+    }
 
     // Damped OrbitControls
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -2169,10 +2173,12 @@ export class CubeScene {
 
   private bindEvents() {
     window.addEventListener('resize', this.onResize);
+    window.addEventListener('orientationchange', this.onResize);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.onResize());
       this.resizeObserver.observe(this.container);
     }
+    requestAnimationFrame(() => this.onResize());
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
@@ -2688,6 +2694,7 @@ export class CubeScene {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('orientationchange', this.onResize);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);

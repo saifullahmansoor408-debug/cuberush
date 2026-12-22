@@ -12,8 +12,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -21,8 +19,6 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.ImageView;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -30,13 +26,20 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
+import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -47,55 +50,30 @@ public class MainActivity extends AppCompatActivity {
     private static final String PKG_INSTAGRAM = "com.instagram.android";
 
     private WebView webView;
-    private View splashOverlay;
-    private boolean splashDismissed = false;
     private long lastBackPressedMs = 0L;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        // Clean Android 12+ launch icon transitioning immediately to the single animated 3D web splash
         SplashScreen.installSplashScreen(this);
         super.onCreate(savedInstanceState);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
+        View rootView = findViewById(R.id.root_container);
         webView = findViewById(R.id.webview);
-        splashOverlay = findViewById(R.id.splash_overlay);
-        ImageView logoView = findViewById(R.id.splash_logo_view);
-        TextView titleView = findViewById(R.id.splash_title);
-        TextView subtitleView = findViewById(R.id.splash_subtitle);
 
-        // Native entrance animation for splash overlay
-        logoView.setScaleX(0.55f);
-        logoView.setScaleY(0.55f);
-        logoView.setAlpha(0f);
-        logoView.animate()
-                .scaleX(1f)
-                .scaleY(1f)
-                .alpha(1f)
-                .setDuration(680)
-                .setInterpolator(new OvershootInterpolator(1.25f))
-                .start();
-
-        titleView.setTranslationY(24f);
-        titleView.setAlpha(0f);
-        titleView.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setStartDelay(180)
-                .setDuration(520)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
-
-        subtitleView.setTranslationY(18f);
-        subtitleView.setAlpha(0f);
-        subtitleView.animate()
-                .translationY(0f)
-                .alpha(1f)
-                .setStartDelay(280)
-                .setDuration(520)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
+        // Apply exact system bar + cutout insets so header & fixed bottom bar never overlap Android bars or jump
+        ViewCompat.setOnApplyWindowInsetsListener(rootView, (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom);
+            return windowInsets;
+        });
+        ViewCompat.requestApplyInsets(rootView);
 
         // Serves local HTML/CSS/JS over HTTPS origin so ES modules, Web Workers & WebGL work seamlessly
         final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
@@ -110,14 +88,20 @@ public class MainActivity extends AppCompatActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        // Disable desktop overview scaling & system text zoom so mobile viewport and bottom nav stay exact
+        settings.setUseWideViewPort(false);
+        settings.setLoadWithOverviewMode(false);
+        settings.setTextZoom(100);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
 
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // Use default GPU surface compositing (LAYER_TYPE_NONE) — forcing LAYER_TYPE_HARDWARE breaks WebGL on many Android GPUs
+        webView.setLayerType(View.LAYER_TYPE_NONE, null);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
         webView.setWebChromeClient(new WebChromeClient());
         webView.addJavascriptInterface(new CubeRushBridge(), "CubeRushAndroid");
 
@@ -128,7 +112,30 @@ public class MainActivity extends AppCompatActivity {
                     @NonNull WebView view,
                     @NonNull WebResourceRequest request
             ) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                if (!APP_ORIGIN_HOST.equals(uri.getHost())) {
+                    return null;
+                }
+                String path = uri.getPath();
+                if (path != null && path.startsWith("/assets/")) {
+                    String mime = mimeTypeForPath(path);
+                    if (mime != null) {
+                        try {
+                            String assetPath = path.substring("/assets/".length());
+                            InputStream stream = getAssets().open(assetPath);
+                            Map<String, String> headers = new HashMap<>();
+                            headers.put("Access-Control-Allow-Origin", "*");
+                            headers.put("Cache-Control", "no-store");
+                            String encoding = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json")
+                                    ? "UTF-8"
+                                    : null;
+                            return new WebResourceResponse(mime, encoding, 200, "OK", headers, stream);
+                        } catch (Exception ignored) {
+                            // Fall back to AndroidX assetLoader
+                        }
+                    }
+                }
+                return assetLoader.shouldInterceptRequest(uri);
             }
 
             @Override
@@ -141,7 +148,6 @@ public class MainActivity extends AppCompatActivity {
                 if (APP_ORIGIN_HOST.equals(host)) {
                     return false;
                 }
-                // Allow Firebase Auth & Google Sign-In inside HTTPS browser/external handler
                 String scheme = uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
                     Intent intent = new Intent(Intent.ACTION_VIEW, uri);
@@ -154,16 +160,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 return true;
             }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                handler.postDelayed(MainActivity.this::dismissSplash, 380);
-            }
         });
-
-        // Safety fallback so splash never stays stuck
-        handler.postDelayed(this::dismissSplash, 2600);
 
         webView.loadUrl(APP_ENTRY_URL);
 
@@ -185,17 +182,22 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void dismissSplash() {
-        if (splashDismissed || splashOverlay == null) return;
-        splashDismissed = true;
-        splashOverlay.animate()
-                .alpha(0f)
-                .scaleX(1.06f)
-                .scaleY(1.06f)
-                .setDuration(420)
-                .setInterpolator(new DecelerateInterpolator())
-                .withEndAction(() -> splashOverlay.setVisibility(View.GONE))
-                .start();
+    @Nullable
+    private String mimeTypeForPath(String path) {
+        String lower = path.toLowerCase();
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        return null;
     }
 
     @Override
@@ -295,7 +297,6 @@ public class MainActivity extends AppCompatActivity {
                 File shareDir = new File(getCacheDir(), "shared_videos");
                 if (!shareDir.exists() && !shareDir.mkdirs()) return false;
 
-                // Clean old temp files inside confined cache directory
                 File[] existing = shareDir.listFiles();
                 if (existing != null) {
                     for (File f : existing) {
@@ -345,7 +346,6 @@ public class MainActivity extends AppCompatActivity {
                             startActivity(chooser);
                         }
                     } catch (Exception e) {
-                        // Fall back to system share sheet if targeted package rejects the direct intent
                         try {
                             Intent fallback = new Intent(Intent.ACTION_SEND);
                             fallback.setType(safeMime);

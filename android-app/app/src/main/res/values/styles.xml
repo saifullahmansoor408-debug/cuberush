@@ -9,7 +9,7 @@
 
     <style name="Theme.CubeRush.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/cr_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_empty</item>
         <item name="postSplashScreenTheme">@style/Theme.CubeRush</item>
     </style>
 </resources>
