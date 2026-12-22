@@ -912,20 +912,22 @@ public class MainActivity extends AppCompatActivity {
                                                     "Received an unsupported credential type from Google."
                                             );
                                         }
-                                    } catch (GoogleIdTokenParsingException parseErr) {
-                                        sendNativeGoogleError(
-                                                false,
-                                                true,
-                                                "parse_error",
-                                                "Could not read the selected Google account token."
-                                        );
                                     } catch (Exception err) {
-                                        sendNativeGoogleError(
-                                                false,
-                                                true,
-                                                "error",
-                                                "Could not finish Google sign-in on this device."
-                                        );
+                                        if (err instanceof GoogleIdTokenParsingException) {
+                                            sendNativeGoogleError(
+                                                    false,
+                                                    true,
+                                                    "parse_error",
+                                                    "Could not read the selected Google account token."
+                                            );
+                                        } else {
+                                            sendNativeGoogleError(
+                                                    false,
+                                                    true,
+                                                    "error",
+                                                    "Could not finish Google sign-in on this device."
+                                            );
+                                        }
                                     }
                                 }
 
