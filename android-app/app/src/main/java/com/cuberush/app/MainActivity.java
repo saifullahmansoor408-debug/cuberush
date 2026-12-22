@@ -1,11 +1,16 @@
 package com.cuberush.app;
 
 import android.annotation.SuppressLint;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -13,15 +18,27 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Message;
 import android.util.Base64;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -53,6 +70,10 @@ public class MainActivity extends AppCompatActivity {
     private static final String PKG_INSTAGRAM = "com.instagram.android";
 
     private WebView webView;
+    private WebViewAssetLoader assetLoader;
+    private Dialog authDialog;
+    private WebView authWebView;
+    private boolean authDialogClosing = false;
     private long lastBackPressedMs = 0L;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -79,18 +100,26 @@ public class MainActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(rootView);
 
         // Serves local HTML/CSS/JS over HTTPS origin so ES modules, Web Workers & WebGL work seamlessly
-        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+        assetLoader = new WebViewAssetLoader.Builder()
                 .setDomain(APP_ORIGIN_HOST)
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
+        // Enable cookies & third-party cookies so Firebase Auth hidden iframe <-> embedded popup share session state
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(webView, true);
+
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        settings.setSupportMultipleWindows(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         // Disable desktop overview scaling & system text zoom so mobile viewport and bottom nav stay exact
         settings.setUseWideViewPort(false);
@@ -105,7 +134,27 @@ public class MainActivity extends AppCompatActivity {
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
         webView.setHorizontalScrollBarEnabled(false);
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onCreateWindow(
+                    WebView view,
+                    boolean isDialog,
+                    boolean isUserGesture,
+                    Message resultMsg
+            ) {
+                if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                    return false;
+                }
+                return openEmbeddedAuthDialog(resultMsg);
+            }
+
+            @Override
+            public void onCloseWindow(WebView window) {
+                if (window == authWebView) {
+                    closeEmbeddedAuthDialog(true);
+                }
+            }
+        });
         webView.addJavascriptInterface(new CubeRushBridge(), "CubeRushAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -115,33 +164,7 @@ public class MainActivity extends AppCompatActivity {
                     @NonNull WebView view,
                     @NonNull WebResourceRequest request
             ) {
-                Uri uri = request.getUrl();
-                if (!APP_ORIGIN_HOST.equals(uri.getHost())) {
-                    return null;
-                }
-                String path = uri.getPath();
-                if (path != null && path.startsWith("/assets/")) {
-                    String mime = mimeTypeForPath(path);
-                    if (mime != null) {
-                        try {
-                            String assetPath = path.substring("/assets/".length());
-                            InputStream stream = getAssets().open(assetPath);
-                            Map<String, String> headers = new HashMap<>();
-                            headers.put("Access-Control-Allow-Origin", "*");
-                            headers.put(
-                                    "Cache-Control",
-                                    path.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable"
-                            );
-                            String encoding = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json")
-                                    ? "UTF-8"
-                                    : null;
-                            return new WebResourceResponse(mime, encoding, 200, "OK", headers, stream);
-                        } catch (Exception ignored) {
-                            // Fall back to AndroidX assetLoader
-                        }
-                    }
-                }
-                return assetLoader.shouldInterceptRequest(uri);
+                return interceptAppAssetRequest(request.getUrl());
             }
 
             @Override
@@ -151,10 +174,14 @@ public class MainActivity extends AppCompatActivity {
             ) {
                 Uri uri = request.getUrl();
                 String host = uri.getHost();
-                if (APP_ORIGIN_HOST.equals(host)) {
+                String scheme = uri.getScheme();
+                if ("about".equalsIgnoreCase(scheme) || APP_ORIGIN_HOST.equals(host)) {
                     return false;
                 }
-                String scheme = uri.getScheme();
+                // Keep Firebase / Google / Meta auth navigations inside the app instead of ejecting to external browser
+                if (isAuthHost(host)) {
+                    return false;
+                }
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
                     Intent intent = new Intent(Intent.ACTION_VIEW, uri);
                     try {
@@ -173,6 +200,14 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (authDialog != null && authDialog.isShowing()) {
+                    if (authWebView != null && authWebView.canGoBack()) {
+                        authWebView.goBack();
+                    } else {
+                        closeEmbeddedAuthDialog(false);
+                    }
+                    return;
+                }
                 if (webView != null && webView.canGoBack()) {
                     webView.goBack();
                     return;
@@ -186,6 +221,457 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    @Nullable
+    private WebResourceResponse interceptAppAssetRequest(@NonNull Uri uri) {
+        if (!APP_ORIGIN_HOST.equals(uri.getHost())) {
+            return null;
+        }
+        String path = uri.getPath();
+        if (path != null && path.startsWith("/assets/")) {
+            String mime = mimeTypeForPath(path);
+            if (mime != null) {
+                try {
+                    String assetPath = path.substring("/assets/".length());
+                    InputStream stream = getAssets().open(assetPath);
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Access-Control-Allow-Origin", "*");
+                    headers.put(
+                            "Cache-Control",
+                            path.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable"
+                    );
+                    String encoding = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json")
+                            ? "UTF-8"
+                            : null;
+                    return new WebResourceResponse(mime, encoding, 200, "OK", headers, stream);
+                } catch (Exception ignored) {
+                    // Fall back to AndroidX assetLoader
+                }
+            }
+        }
+        return assetLoader != null ? assetLoader.shouldInterceptRequest(uri) : null;
+    }
+
+    private boolean isAuthHost(@Nullable String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase();
+        return h.endsWith(".firebaseapp.com")
+                || h.equals("firebaseapp.com")
+                || h.endsWith(".web.app")
+                || h.equals("web.app")
+                || h.endsWith(".googleapis.com")
+                || h.endsWith(".gstatic.com")
+                || h.endsWith(".googleusercontent.com")
+                || h.endsWith(".google.com")
+                || h.equals("google.com")
+                || h.matches("(?:[a-z0-9-]+\\.)?google\\.[a-z]{2,3}(?:\\.[a-z]{2})?")
+                || h.matches("accounts\\.google\\.[a-z]{2,3}(?:\\.[a-z]{2})?")
+                || h.endsWith(".facebook.com")
+                || h.equals("facebook.com")
+                || h.endsWith(".instagram.com")
+                || h.equals("instagram.com")
+                || h.endsWith(".meta.com")
+                || h.equals("meta.com");
+    }
+
+    private String buildEmbeddedBrowserUserAgent(@Nullable String baseUa) {
+        if (baseUa == null || baseUa.isEmpty()) return "";
+        return baseUa
+                .replace("; wv", "")
+                .replaceAll("\\bwv\\b", "")
+                .replaceAll("Version/\\d+\\.\\d+\\s*", "")
+                .replaceAll("\\s{2,}", " ")
+                .trim();
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+        ));
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private boolean openEmbeddedAuthDialog(@NonNull Message resultMsg) {
+        closeEmbeddedAuthDialog(false);
+        authDialogClosing = false;
+
+        final Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCanceledOnTouchOutside(false);
+
+        final LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(20));
+        cardBg.setStroke(dp(1), Color.parseColor("#CBD5E1"));
+        card.setBackground(cardBg);
+        card.setClipToOutline(true);
+
+        // Clean CubeRush header bar inside the embedded auth modal
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#E7ECF5"));
+        header.setPadding(dp(16), dp(10), dp(10), dp(10));
+
+        LinearLayout titleWrap = new LinearLayout(this);
+        titleWrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams titleWrapLp = new LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f
+        );
+        titleWrap.setLayoutParams(titleWrapLp);
+
+        final TextView titleView = new TextView(this);
+        titleView.setText("Sign in");
+        titleView.setTextColor(Color.parseColor("#1F2937"));
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setSingleLine(true);
+        titleWrap.addView(titleView);
+
+        final TextView hostView = new TextView(this);
+        hostView.setText("Connecting securely...");
+        hostView.setTextColor(Color.parseColor("#526179"));
+        hostView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hostView.setSingleLine(true);
+        titleWrap.addView(hostView);
+
+        final TextView closeBtn = new TextView(this);
+        closeBtn.setText("✕");
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setTextColor(Color.parseColor("#374151"));
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setShape(GradientDrawable.OVAL);
+        closeBg.setColor(Color.parseColor("#DCE4F1"));
+        closeBtn.setBackground(closeBg);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        closeLp.leftMargin = dp(8);
+        closeBtn.setLayoutParams(closeLp);
+        closeBtn.setContentDescription("Close sign-in window");
+        closeBtn.setOnClickListener(v -> closeEmbeddedAuthDialog(false));
+
+        header.addView(titleWrap);
+        header.addView(closeBtn);
+        card.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        // Thin amber progress bar while loading account selector
+        final ProgressBar progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setProgress(15);
+        progressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#F59E0B")));
+        progressBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#E2E8F0")));
+        card.addView(progressBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(3)
+        ));
+
+        final FrameLayout contentFrame = new FrameLayout(this);
+        contentFrame.setBackgroundColor(Color.WHITE);
+        card.addView(contentFrame, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
+        final WebView popupWebView = new WebView(this);
+        popupWebView.setBackgroundColor(Color.WHITE);
+        popupWebView.setLayerType(View.LAYER_TYPE_NONE, null);
+        popupWebView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+        cookieManager.setAcceptThirdPartyCookies(popupWebView, true);
+
+        WebSettings pSettings = popupWebView.getSettings();
+        pSettings.setJavaScriptEnabled(true);
+        pSettings.setJavaScriptCanOpenWindowsAutomatically(true);
+        pSettings.setSupportMultipleWindows(true);
+        pSettings.setDomStorageEnabled(true);
+        pSettings.setDatabaseEnabled(true);
+        pSettings.setAllowFileAccess(false);
+        pSettings.setAllowContentAccess(false);
+        pSettings.setAllowFileAccessFromFileURLs(false);
+        pSettings.setAllowUniversalAccessFromFileURLs(false);
+        pSettings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        pSettings.setUseWideViewPort(true);
+        pSettings.setLoadWithOverviewMode(true);
+        pSettings.setTextZoom(100);
+        pSettings.setSupportZoom(true);
+        pSettings.setBuiltInZoomControls(true);
+        pSettings.setDisplayZoomControls(false);
+        pSettings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        String cleanUa = buildEmbeddedBrowserUserAgent(pSettings.getUserAgentString());
+        if (!cleanUa.isEmpty()) {
+            pSettings.setUserAgentString(cleanUa);
+        }
+
+        // Security: Never attach CubeRushAndroid JS bridge to popupWebView (external OAuth pages load here)
+
+        // Inline error overlay inside the embedded dialog (replaces blank white error screens)
+        final LinearLayout errorOverlay = new LinearLayout(this);
+        errorOverlay.setOrientation(LinearLayout.VERTICAL);
+        errorOverlay.setGravity(Gravity.CENTER);
+        errorOverlay.setBackgroundColor(Color.WHITE);
+        errorOverlay.setPadding(dp(24), dp(24), dp(24), dp(24));
+        errorOverlay.setVisibility(View.GONE);
+
+        final TextView errTitle = new TextView(this);
+        errTitle.setText("Could not load sign-in");
+        errTitle.setTextColor(Color.parseColor("#1F2937"));
+        errTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        errTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        errTitle.setGravity(Gravity.CENTER);
+        errorOverlay.addView(errTitle);
+
+        final TextView errMsg = new TextView(this);
+        errMsg.setText("Check your internet connection and tap Retry to continue.");
+        errMsg.setTextColor(Color.parseColor("#526179"));
+        errMsg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        errMsg.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams errMsgLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        errMsgLp.topMargin = dp(8);
+        errMsgLp.bottomMargin = dp(18);
+        errorOverlay.addView(errMsg, errMsgLp);
+
+        final TextView retryBtn = new TextView(this);
+        retryBtn.setText("Retry Sign-In");
+        retryBtn.setTextColor(Color.WHITE);
+        retryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        retryBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        retryBtn.setGravity(Gravity.CENTER);
+        retryBtn.setPadding(dp(22), dp(10), dp(22), dp(10));
+        GradientDrawable retryBg = new GradientDrawable();
+        retryBg.setColor(Color.parseColor("#F59E0B"));
+        retryBg.setCornerRadius(dp(12));
+        retryBtn.setBackground(retryBg);
+        retryBtn.setOnClickListener(v -> {
+            errorOverlay.setVisibility(View.GONE);
+            popupWebView.reload();
+        });
+        errorOverlay.addView(retryBtn);
+
+        contentFrame.addView(popupWebView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        contentFrame.addView(errorOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        popupWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress >= 100) {
+                    progressBar.setVisibility(View.INVISIBLE);
+                } else {
+                    progressBar.setVisibility(View.VISIBLE);
+                    progressBar.setProgress(Math.max(8, newProgress));
+                }
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                if (title != null && !title.trim().isEmpty()
+                        && !title.startsWith("http://")
+                        && !title.startsWith("https://")
+                        && !title.equalsIgnoreCase("about:blank")) {
+                    titleView.setText(title.trim());
+                }
+            }
+
+            @Override
+            public void onCloseWindow(WebView window) {
+                closeEmbeddedAuthDialog(true);
+            }
+
+            @Override
+            public boolean onCreateWindow(
+                    WebView view,
+                    boolean isDialog,
+                    boolean isUserGesture,
+                    Message nestedMsg
+            ) {
+                // Keep any nested OAuth / 2FA window inside this same embedded WebView
+                WebView.HitTestResult hit = view.getHitTestResult();
+                String extra = hit != null ? hit.getExtra() : null;
+                if (extra != null && (extra.startsWith("https://") || extra.startsWith("http://"))) {
+                    view.loadUrl(extra);
+                }
+                return false;
+            }
+        });
+
+        popupWebView.setWebViewClient(new WebViewClient() {
+            @Nullable
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    @NonNull WebView view,
+                    @NonNull WebResourceRequest request
+            ) {
+                return interceptAppAssetRequest(request.getUrl());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(
+                    @NonNull WebView view,
+                    @NonNull WebResourceRequest request
+            ) {
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme();
+                if ("about".equalsIgnoreCase(scheme)
+                        || "https".equalsIgnoreCase(scheme)
+                        || "http".equalsIgnoreCase(scheme)) {
+                    // Keep the entire OAuth sign-in flow strictly inside the embedded window
+                    return false;
+                }
+                // Safely block custom/intent schemes so Android never ejects to external browser
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                errorOverlay.setVisibility(View.GONE);
+                progressBar.setVisibility(View.VISIBLE);
+                if (url != null && !url.startsWith("about:")) {
+                    try {
+                        String h = Uri.parse(url).getHost();
+                        if (h != null && !h.isEmpty()) {
+                            hostView.setText(h);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                progressBar.setVisibility(View.INVISIBLE);
+                try {
+                    CookieManager.getInstance().flush();
+                } catch (Exception ignored) {
+                }
+            }
+
+            @Override
+            public void onReceivedError(
+                    WebView view,
+                    WebResourceRequest request,
+                    WebResourceError error
+            ) {
+                if (request != null && request.isForMainFrame()) {
+                    progressBar.setVisibility(View.INVISIBLE);
+                    if (error != null && error.getDescription() != null) {
+                        errMsg.setText(error.getDescription().toString());
+                    }
+                    errorOverlay.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+
+        dialog.setContentView(card);
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    if (popupWebView.canGoBack()) {
+                        popupWebView.goBack();
+                    } else {
+                        closeEmbeddedAuthDialog(false);
+                    }
+                }
+                return true;
+            }
+            return false;
+        });
+        dialog.setOnCancelListener(d -> closeEmbeddedAuthDialog(false));
+        dialog.setOnDismissListener(d -> {
+            if (!authDialogClosing && authDialog == dialog) {
+                closeEmbeddedAuthDialog(false);
+            }
+        });
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setDimAmount(0.55f);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.94f);
+            int height = (int) (getResources().getDisplayMetrics().heightPixels * 0.84f);
+            window.setLayout(width, height);
+        }
+
+        authDialog = dialog;
+        authWebView = popupWebView;
+        dialog.show();
+
+        WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+        transport.setWebView(popupWebView);
+        resultMsg.sendToTarget();
+        return true;
+    }
+
+    private void closeEmbeddedAuthDialog(boolean delayDestroyForPostMessage) {
+        if (authDialogClosing) return;
+        authDialogClosing = true;
+
+        final Dialog dialogToClose = authDialog;
+        final WebView webViewToDestroy = authWebView;
+        authDialog = null;
+        authWebView = null;
+
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+
+        if (dialogToClose != null) {
+            try {
+                if (dialogToClose.isShowing()) {
+                    dialogToClose.dismiss();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (webViewToDestroy != null) {
+            Runnable destroyTask = () -> {
+                try {
+                    ViewGroup parent = (ViewGroup) webViewToDestroy.getParent();
+                    if (parent != null) {
+                        parent.removeView(webViewToDestroy);
+                    }
+                    webViewToDestroy.stopLoading();
+                    webViewToDestroy.setWebChromeClient(null);
+                    webViewToDestroy.setWebViewClient(new WebViewClient());
+                    webViewToDestroy.removeAllViews();
+                    webViewToDestroy.destroy();
+                } catch (Exception ignored) {
+                }
+            };
+            if (delayDestroyForPostMessage) {
+                // Allow Firebase popup handler's final postMessage to finish flushing to opener
+                handler.postDelayed(destroyTask, 220);
+            } else {
+                destroyTask.run();
+            }
+        }
+
+        authDialogClosing = false;
     }
 
     @Nullable
@@ -228,10 +714,18 @@ public class MainActivity extends AppCompatActivity {
             );
             webView.onResume();
         }
+        if (authWebView != null) {
+            authWebView.onResume();
+        }
     }
 
     @Override
     protected void onPause() {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (Exception ignored) {
+        }
+        if (authWebView != null) authWebView.onPause();
         if (webView != null) webView.onPause();
         super.onPause();
     }
@@ -239,6 +733,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        closeEmbeddedAuthDialog(false);
         if (webView != null) {
             webView.destroy();
             webView = null;

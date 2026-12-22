@@ -93,6 +93,14 @@ export function formatAuthError(error: unknown): string {
       return 'Google sign-in was cancelled.';
     case 'auth/popup-blocked':
       return 'Popup was blocked by your browser. Please allow popups and try again.';
+    case 'auth/missing-initial-state':
+      return 'Sign-in session was interrupted. Please tap Continue with Google again inside the app.';
+    case 'auth/web-storage-unsupported':
+      return 'Storage or cookies are disabled in this browser. Please enable them and try again.';
+    case 'auth/operation-not-supported-in-this-environment':
+      return 'Google Sign-In is not supported in this window. Please update the app or try email sign-in.';
+    case 'auth/internal-error':
+      return 'Could not complete Google sign-in right now. Please try again.';
     case 'auth/unauthorized-domain': {
       const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
       return `Add "${host}" to Firebase Console → Authentication → Settings → Authorized domains to enable Google Sign-In here.`;
