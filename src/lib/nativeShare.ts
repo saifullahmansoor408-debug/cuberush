@@ -1,7 +1,19 @@
 export type NativeSocialPlatform = 'youtube' | 'facebook' | 'instagram';
 
+export interface NativeGoogleAuthPayload {
+  ok: boolean;
+  idToken?: string;
+  cancelled?: boolean;
+  fallbackToWeb?: boolean;
+  code?: string;
+  message?: string;
+}
+
 interface AndroidBridge {
   isAndroidApp?: () => boolean;
+  supportsNativeGoogleSignIn?: () => boolean;
+  startNativeGoogleSignIn?: (serverClientId: string) => void;
+  clearNativeGoogleCredential?: () => void;
   getInstalledSocialApps?: () => string;
   shareVideoToApp?: (
     platform: string,
@@ -15,6 +27,7 @@ interface AndroidBridge {
 declare global {
   interface Window {
     CubeRushAndroid?: AndroidBridge;
+    __cubeRushNativeGoogleAuth?: (payload: NativeGoogleAuthPayload) => void;
   }
 }
 
@@ -23,6 +36,106 @@ export function isAndroidNativeApp(): boolean {
     return Boolean(window.CubeRushAndroid?.isAndroidApp?.());
   } catch {
     return false;
+  }
+}
+
+export function supportsNativeAndroidGoogleSignIn(): boolean {
+  try {
+    return Boolean(
+      isAndroidNativeApp() &&
+        window.CubeRushAndroid?.supportsNativeGoogleSignIn?.() &&
+        typeof window.CubeRushAndroid?.startNativeGoogleSignIn === 'function'
+    );
+  } catch {
+    return false;
+  }
+}
+
+let activeNativeGoogleReject: ((payload: NativeGoogleAuthPayload) => void) | null = null;
+
+export function signInWithNativeAndroidGoogle(
+  serverClientId: string,
+  timeoutMs = 90000
+): Promise<NativeGoogleAuthPayload> {
+  if (!supportsNativeAndroidGoogleSignIn() || !window.CubeRushAndroid?.startNativeGoogleSignIn) {
+    return Promise.resolve({
+      ok: false,
+      fallbackToWeb: true,
+      code: 'unsupported',
+      message: 'Native Google account picker is not available.',
+    });
+  }
+
+  // Cancel any stale waiting promise if the user taps again
+  if (activeNativeGoogleReject) {
+    activeNativeGoogleReject({
+      ok: false,
+      cancelled: true,
+      fallbackToWeb: false,
+      code: 'cancelled',
+      message: 'Replaced by a newer sign-in request.',
+    });
+    activeNativeGoogleReject = null;
+  }
+
+  return new Promise<NativeGoogleAuthPayload>((resolve) => {
+    let settled = false;
+    const prevHandler = window.__cubeRushNativeGoogleAuth;
+
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      if (activeNativeGoogleReject === settle) {
+        activeNativeGoogleReject = null;
+      }
+      if (window.__cubeRushNativeGoogleAuth === handleCallback) {
+        window.__cubeRushNativeGoogleAuth = prevHandler;
+      }
+    };
+
+    const settle = (payload: NativeGoogleAuthPayload) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(payload);
+    };
+
+    const handleCallback = (payload: NativeGoogleAuthPayload) => {
+      settle(payload ?? { ok: false, fallbackToWeb: true, code: 'empty_response' });
+    };
+
+    const timer = window.setTimeout(() => {
+      settle({
+        ok: false,
+        cancelled: false,
+        fallbackToWeb: true,
+        code: 'timeout',
+        message: 'Google account picker timed out. Please try again.',
+      });
+    }, timeoutMs);
+
+    activeNativeGoogleReject = settle;
+    window.__cubeRushNativeGoogleAuth = handleCallback;
+
+    try {
+      window.CubeRushAndroid!.startNativeGoogleSignIn!(serverClientId);
+    } catch {
+      settle({
+        ok: false,
+        fallbackToWeb: true,
+        code: 'bridge_error',
+        message: 'Could not launch native Google account picker.',
+      });
+    }
+  });
+}
+
+export function clearNativeAndroidGoogleCredential(): void {
+  try {
+    if (isAndroidNativeApp()) {
+      window.CubeRushAndroid?.clearNativeGoogleCredential?.();
+    }
+  } catch {
+    // Non-fatal
   }
 }
 

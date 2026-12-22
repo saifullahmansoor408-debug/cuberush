@@ -10,9 +10,11 @@ import {
 } from 'react';
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -25,7 +27,18 @@ import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTric
 import { OLL_CASES } from '../data/ollCases';
 import { CUBE_PATTERNS, type CubePattern } from '../data/patterns';
 import { PLL_CASES } from '../data/pllCases';
-import { auth, CATALOG_VERSION, googleProvider, isAdminEmail } from './firebase';
+import {
+  auth,
+  CATALOG_VERSION,
+  GOOGLE_WEB_CLIENT_ID,
+  googleProvider,
+  isAdminEmail,
+} from './firebase';
+import {
+  clearNativeAndroidGoogleCredential,
+  signInWithNativeAndroidGoogle,
+  supportsNativeAndroidGoogleSignIn,
+} from './nativeShare';
 import {
   loadLocalCatalogCache,
   purgeAndSyncPatternsInFirestore,
@@ -240,6 +253,31 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const signInWithGoogle = useCallback(async (): Promise<AuthResult> => {
     setSyncError(null);
     try {
+      // On Android APK, show the native embedded Google account picker listing all device accounts
+      if (supportsNativeAndroidGoogleSignIn() && GOOGLE_WEB_CLIENT_ID) {
+        const nativeRes = await signInWithNativeAndroidGoogle(GOOGLE_WEB_CLIENT_ID);
+        if (nativeRes.ok && nativeRes.idToken) {
+          const googleCred = GoogleAuthProvider.credential(nativeRes.idToken);
+          const cred = await signInWithCredential(auth, googleCred);
+          touchSession();
+          setUser(cred.user);
+          setEmailVerified(Boolean(cred.user.emailVerified));
+          return { ok: true };
+        }
+        if (nativeRes.cancelled) {
+          return { ok: false, error: nativeRes.message || 'Google sign-in was cancelled.' };
+        }
+        if (!nativeRes.fallbackToWeb) {
+          return {
+            ok: false,
+            error:
+              nativeRes.message ||
+              'Device Google account picker is not configured for this APK yet.',
+          };
+        }
+      }
+
+      // Web browsers & fallback when no device Google accounts / Credential Manager unavailable
       const cred = await signInWithPopup(auth, googleProvider);
       touchSession();
       setUser(cred.user);
@@ -340,6 +378,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const signOutUser = useCallback(async () => {
     setSyncError(null);
     clearSession();
+    clearNativeAndroidGoogleCredential();
     try {
       await signOut(auth);
       setEmailVerified(false);

@@ -68,6 +68,7 @@ void setPersistence(auth, browserLocalPersistence).catch(() => {
 });
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const GOOGLE_WEB_CLIENT_ID = firebaseConfig.oAuthClientId;
 
 export enum OperationType {
   CREATE = 'create',

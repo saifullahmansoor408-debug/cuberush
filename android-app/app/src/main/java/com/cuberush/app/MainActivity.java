@@ -16,6 +16,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
@@ -45,13 +46,31 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.credentials.ClearCredentialStateRequest;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.ClearCredentialException;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException;
+import androidx.credentials.exceptions.GetCredentialUnsupportedException;
+import androidx.credentials.exceptions.NoCredentialException;
 import androidx.webkit.WebViewAssetLoader;
+
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException;
 
 import org.json.JSONObject;
 
@@ -74,6 +93,7 @@ public class MainActivity extends AppCompatActivity {
     private Dialog authDialog;
     private WebView authWebView;
     private boolean authDialogClosing = false;
+    private CancellationSignal googleSignInCancellation;
     private long lastBackPressedMs = 0L;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
@@ -733,6 +753,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (googleSignInCancellation != null) {
+            try {
+                googleSignInCancellation.cancel();
+            } catch (Exception ignored) {
+            }
+            googleSignInCancellation = null;
+        }
         closeEmbeddedAuthDialog(false);
         if (webView != null) {
             webView.destroy();
@@ -765,11 +792,241 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void dispatchNativeGoogleResult(@NonNull JSONObject payload) {
+        handler.post(() -> {
+            if (webView == null || isFinishing() || isDestroyed()) return;
+            String js = "window.__cubeRushNativeGoogleAuth && window.__cubeRushNativeGoogleAuth("
+                    + payload.toString() + ");";
+            webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void sendNativeGoogleError(boolean cancelled, boolean fallbackToWeb, @NonNull String code, @NonNull String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", false);
+            obj.put("cancelled", cancelled);
+            obj.put("fallbackToWeb", fallbackToWeb);
+            obj.put("code", code);
+            obj.put("message", message);
+            dispatchNativeGoogleResult(obj);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean isSha1ConfigError(@Nullable String rawMessage) {
+        if (rawMessage == null || rawMessage.isEmpty()) return false;
+        String lower = rawMessage.toLowerCase();
+        return lower.contains("28444")
+                || lower.contains("developer console")
+                || lower.contains("reauth failed")
+                || lower.contains("developer_error")
+                || lower.contains("signature")
+                || lower.contains("[10]")
+                || lower.contains("status code: 10")
+                || lower.contains("api exception: 10");
+    }
+
     private class CubeRushBridge {
 
         @JavascriptInterface
         public boolean isAndroidApp() {
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean supportsNativeGoogleSignIn() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public void startNativeGoogleSignIn(final String serverClientId) {
+            if (serverClientId == null || serverClientId.trim().isEmpty()) {
+                sendNativeGoogleError(
+                        false,
+                        true,
+                        "missing_client_id",
+                        "Google Sign-In client ID is missing."
+                );
+                return;
+            }
+            final String trimmedClientId = serverClientId.trim();
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+
+                if (googleSignInCancellation != null) {
+                    try {
+                        googleSignInCancellation.cancel();
+                    } catch (Exception ignored) {
+                    }
+                    googleSignInCancellation = null;
+                }
+
+                final CancellationSignal currentSignal = new CancellationSignal();
+                googleSignInCancellation = currentSignal;
+
+                try {
+                    CredentialManager credentialManager = CredentialManager.create(MainActivity.this);
+                    GetSignInWithGoogleOption googleOption =
+                            new GetSignInWithGoogleOption.Builder(trimmedClientId).build();
+                    GetCredentialRequest request = new GetCredentialRequest.Builder()
+                            .addCredentialOption(googleOption)
+                            .build();
+
+                    credentialManager.getCredentialAsync(
+                            MainActivity.this,
+                            request,
+                            currentSignal,
+                            ContextCompat.getMainExecutor(MainActivity.this),
+                            new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                                @Override
+                                public void onResult(GetCredentialResponse response) {
+                                    if (googleSignInCancellation != currentSignal) return;
+                                    googleSignInCancellation = null;
+
+                                    try {
+                                        Credential credential = response.getCredential();
+                                        if (credential instanceof CustomCredential
+                                                && GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+                                            GoogleIdTokenCredential googleCred =
+                                                    GoogleIdTokenCredential.createFrom(credential.getData());
+                                            String idToken = googleCred.getIdToken();
+                                            if (idToken == null || idToken.trim().isEmpty()) {
+                                                sendNativeGoogleError(
+                                                        false,
+                                                        true,
+                                                        "empty_token",
+                                                        "Google did not return an ID token."
+                                                );
+                                                return;
+                                            }
+                                            JSONObject payload = new JSONObject();
+                                            payload.put("ok", true);
+                                            payload.put("idToken", idToken);
+                                            dispatchNativeGoogleResult(payload);
+                                        } else {
+                                            sendNativeGoogleError(
+                                                    false,
+                                                    true,
+                                                    "unexpected_credential",
+                                                    "Received an unsupported credential type from Google."
+                                            );
+                                        }
+                                    } catch (GoogleIdTokenParsingException parseErr) {
+                                        sendNativeGoogleError(
+                                                false,
+                                                true,
+                                                "parse_error",
+                                                "Could not read the selected Google account token."
+                                        );
+                                    } catch (Exception err) {
+                                        sendNativeGoogleError(
+                                                false,
+                                                true,
+                                                "error",
+                                                "Could not finish Google sign-in on this device."
+                                        );
+                                    }
+                                }
+
+                                @Override
+                                public void onError(@NonNull GetCredentialException e) {
+                                    if (googleSignInCancellation != currentSignal) return;
+                                    googleSignInCancellation = null;
+
+                                    if (e instanceof GetCredentialCancellationException) {
+                                        sendNativeGoogleError(
+                                                true,
+                                                false,
+                                                "cancelled",
+                                                "Google sign-in was cancelled."
+                                        );
+                                        return;
+                                    }
+
+                                    String rawMsg = e.getMessage() != null ? e.getMessage() : "";
+                                    if (isSha1ConfigError(rawMsg)) {
+                                        String pkgName = getPackageName();
+                                        sendNativeGoogleError(
+                                                false,
+                                                false,
+                                                "sha1_config",
+                                                "Device Google account picker needs Android app registration: add package \""
+                                                        + pkgName
+                                                        + "\" and this APK's SHA-1 fingerprint in Firebase Console → Project settings → Add Android app."
+                                        );
+                                        return;
+                                    }
+
+                                    if (e instanceof NoCredentialException) {
+                                        sendNativeGoogleError(
+                                                false,
+                                                true,
+                                                "no_credential",
+                                                "No Google accounts found on this device. Opening in-app Google sign-in."
+                                        );
+                                        return;
+                                    }
+
+                                    if (e instanceof GetCredentialUnsupportedException
+                                            || e instanceof GetCredentialProviderConfigurationException) {
+                                        sendNativeGoogleError(
+                                                false,
+                                                true,
+                                                "unsupported",
+                                                "Native Google account picker is unavailable on this device."
+                                        );
+                                        return;
+                                    }
+
+                                    sendNativeGoogleError(
+                                            false,
+                                            true,
+                                            "error",
+                                            !rawMsg.isEmpty() ? rawMsg : "Could not open device Google account picker."
+                                    );
+                                }
+                            }
+                    );
+                } catch (Exception err) {
+                    if (googleSignInCancellation == currentSignal) {
+                        googleSignInCancellation = null;
+                    }
+                    sendNativeGoogleError(
+                            false,
+                            true,
+                            "init_error",
+                            "Native Google account picker could not start on this device."
+                    );
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void clearNativeGoogleCredential() {
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                try {
+                    CredentialManager credentialManager = CredentialManager.create(MainActivity.this);
+                    credentialManager.clearCredentialStateAsync(
+                            new ClearCredentialStateRequest(),
+                            null,
+                            ContextCompat.getMainExecutor(MainActivity.this),
+                            new CredentialManagerCallback<Void, ClearCredentialException>() {
+                                @Override
+                                public void onResult(Void result) {
+                                    // Cleared cached native credential state
+                                }
+
+                                @Override
+                                public void onError(@NonNull ClearCredentialException e) {
+                                    // Non-fatal on sign-out
+                                }
+                            }
+                    );
+                } catch (Exception ignored) {
+                }
+            });
         }
 
         @JavascriptInterface
