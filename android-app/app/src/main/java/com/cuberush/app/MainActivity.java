@@ -6,7 +6,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -15,6 +18,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
@@ -77,7 +81,9 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
@@ -814,17 +820,57 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private String getAppSigningSha1() {
+        try {
+            Signature[] signatures = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageInfo info = getPackageManager().getPackageInfo(
+                        getPackageName(),
+                        PackageManager.GET_SIGNING_CERTIFICATES
+                );
+                SigningInfo signingInfo = info.signingInfo;
+                if (signingInfo != null) {
+                    signatures = signingInfo.hasMultipleSigners()
+                            ? signingInfo.getApkContentsSigners()
+                            : signingInfo.getSigningCertificateHistory();
+                }
+            } else {
+                @SuppressWarnings("deprecation")
+                PackageInfo info = getPackageManager().getPackageInfo(
+                        getPackageName(),
+                        PackageManager.GET_SIGNATURES
+                );
+                signatures = info.signatures;
+            }
+            if (signatures == null || signatures.length == 0) return "unknown";
+            byte[] digest = MessageDigest.getInstance("SHA-1").digest(signatures[0].toByteArray());
+            StringBuilder sb = new StringBuilder(digest.length * 3);
+            for (int i = 0; i < digest.length; i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format(Locale.US, "%02X", digest[i]));
+            }
+            return sb.toString();
+        } catch (Exception ignored) {
+            return "unknown";
+        }
+    }
+
     private boolean isSha1ConfigError(@Nullable String rawMessage) {
         if (rawMessage == null || rawMessage.isEmpty()) return false;
         String lower = rawMessage.toLowerCase();
         return lower.contains("28444")
                 || lower.contains("developer console")
                 || lower.contains("reauth failed")
+                || lower.contains("account reauth")
                 || lower.contains("developer_error")
                 || lower.contains("signature")
+                || lower.contains("caller is not allowed")
                 || lower.contains("[10]")
                 || lower.contains("status code: 10")
-                || lower.contains("api exception: 10");
+                || lower.contains("api exception: 10")
+                || lower.contains("[16]")
+                || lower.contains("status code: 16")
+                || lower.contains("api exception: 16");
     }
 
     private class CubeRushBridge {
@@ -936,26 +982,45 @@ public class MainActivity extends AppCompatActivity {
                                     if (googleSignInCancellation != currentSignal) return;
                                     googleSignInCancellation = null;
 
-                                    if (e instanceof GetCredentialCancellationException) {
-                                        sendNativeGoogleError(
-                                                true,
-                                                false,
-                                                "cancelled",
-                                                "Google sign-in was cancelled."
-                                        );
-                                        return;
-                                    }
+                                    String rawMsg = e.getMessage() != null ? e.getMessage().trim() : "";
+                                    String pkgName = getPackageName();
+                                    String appSha1 = getAppSigningSha1();
 
-                                    String rawMsg = e.getMessage() != null ? e.getMessage() : "";
+                                    // Check config / SHA-1 / reauth errors BEFORE cancellation, because Play Services
+                                    // frequently wraps [16]/[28444]/SHA-1 mismatches inside GetCredentialCancellationException.
                                     if (isSha1ConfigError(rawMsg)) {
-                                        String pkgName = getPackageName();
                                         sendNativeGoogleError(
                                                 false,
                                                 false,
                                                 "sha1_config",
-                                                "Device Google account picker needs Android app registration: add package \""
+                                                "Google Sign-In blocked ("
+                                                        + rawMsg
+                                                        + "). Add package \""
                                                         + pkgName
-                                                        + "\" and this APK's SHA-1 fingerprint in Firebase Console → Project settings → Add Android app."
+                                                        + "\" and SHA-1 \""
+                                                        + appSha1
+                                                        + "\" in Firebase Console → Project settings."
+                                        );
+                                        return;
+                                    }
+
+                                    if (e instanceof GetCredentialCancellationException) {
+                                        String detail = !rawMsg.isEmpty()
+                                                ? "Google sign-in was cancelled ("
+                                                        + rawMsg
+                                                        + "). Package: "
+                                                        + pkgName
+                                                        + " | SHA-1: "
+                                                        + appSha1
+                                                : "Google sign-in was cancelled. Package: "
+                                                        + pkgName
+                                                        + " | SHA-1: "
+                                                        + appSha1;
+                                        sendNativeGoogleError(
+                                                true,
+                                                false,
+                                                "cancelled",
+                                                detail
                                         );
                                         return;
                                     }
