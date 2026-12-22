@@ -320,10 +320,10 @@ export function ProfileButton({
             src={user.photoURL}
             alt=""
             referrerPolicy="no-referrer"
-            className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/90 shadow-sm"
+            className="w-6 h-6 rounded-full object-cover shrink-0 border border-white shadow-sm"
           />
         ) : user ? (
-          <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#FFC152] to-[#F59418] text-[#3A1F00] text-[11px] font-bold flex items-center justify-center shrink-0 shadow-sm">
+          <span className="auth-avatar-amber w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 shadow-sm">
             {getInitials(user)}
           </span>
         ) : (
@@ -339,14 +339,14 @@ export function ProfileButton({
       {open &&
         createPortal(
           <div
-            className="modal-backdrop-in fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#182234]/55"
+            className="modal-backdrop-in auth-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
             onClick={closeModal}
             role="dialog"
             aria-modal="true"
             aria-label={user ? 'User profile' : isSignUp ? 'Create account' : 'Sign in'}
           >
             <div
-              className="modal-pop-in relative w-full max-w-[400px] overflow-hidden rounded-[26px] bg-gradient-to-b from-[#F7FAFF] to-[#EBF0F8] border border-white/90 shadow-[0_24px_56px_-12px_rgba(15,23,42,0.42)] p-5"
+              className="modal-pop-in auth-modal-card relative w-full max-w-[390px] max-h-[90vh] overflow-y-auto p-5"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Close button */}
@@ -354,7 +354,7 @@ export function ProfileButton({
                 type="button"
                 onClick={closeModal}
                 disabled={busy}
-                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full flex items-center justify-center bg-[#E4EBF5] text-[#526179] hover:text-[#1F2937] hover:bg-[#DAE3F0] transition-colors cursor-pointer disabled:opacity-50"
+                className="auth-close-btn absolute top-3.5 right-3.5 w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
                 aria-label="Close profile dialog"
               >
                 <X className="w-4 h-4" strokeWidth={2.4} />
@@ -372,7 +372,7 @@ export function ProfileButton({
                         className="w-16 h-16 rounded-full object-cover border-[3px] border-white shadow-[0_6px_16px_rgba(148,166,198,0.42)]"
                       />
                     ) : (
-                      <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#FFC152] to-[#F59418] text-[#3A1F00] font-display text-[24px] font-bold flex items-center justify-center border-[3px] border-white shadow-[0_6px_16px_rgba(235,140,18,0.34)]">
+                      <div className="auth-avatar-amber w-16 h-16 rounded-full font-display text-[24px] font-bold flex items-center justify-center border-[3px] border-white shadow-[0_6px_16px_rgba(235,140,18,0.34)]">
                         {getInitials(user)}
                       </div>
                     )}
@@ -383,17 +383,17 @@ export function ProfileButton({
                       <p className="text-[12.5px] font-medium text-[#526179] truncate mt-0.5">
                         {user.email}
                       </p>
-                      <span className="inline-block mt-1.5 text-[11px] font-bold text-[#64748B] bg-[#E1E8F3] px-2.5 py-0.5 rounded-full">
+                      <span className="inline-block mt-1.5 text-[11px] font-bold text-[#526179] bg-[#E1E8F3] px-2.5 py-0.5 rounded-full">
                         {isGoogleAccount ? 'Google account' : 'Email account'}
                       </span>
                     </div>
                   </div>
 
                   {!emailVerified && (
-                    <div className="rounded-2xl bg-[#FFF5E3] border border-[#F59E0B]/35 p-3 flex flex-col gap-2">
+                    <div className="auth-verify-box rounded-2xl p-3 flex flex-col gap-2">
                       <div className="flex items-start gap-2">
                         <AlertCircle className="w-4 h-4 text-[#B45A00] shrink-0 mt-0.5" />
-                        <p className="text-[11.5px] font-medium text-[#7C3F00] leading-snug">
+                        <p className="text-[12px] font-medium leading-snug">
                           Verify your email address to turn on automatic syncing for your solves and
                           saved algorithms.
                         </p>
@@ -403,7 +403,7 @@ export function ProfileButton({
                           type="button"
                           disabled={verifyBusy !== null}
                           onClick={() => void handleRefreshVerification()}
-                          className="clay-btn-primary flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl text-[12px] font-bold cursor-pointer"
+                          className="clay-btn-primary flex-1 h-9 flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12px] font-bold cursor-pointer"
                         >
                           {verifyBusy === 'refresh' ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -416,7 +416,7 @@ export function ProfileButton({
                           type="button"
                           disabled={verifyBusy !== null}
                           onClick={() => void handleResendVerification()}
-                          className="clay-btn flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl text-[12px] font-bold text-[#37465E] cursor-pointer"
+                          className="clay-btn h-9 flex items-center justify-center gap-1.5 px-3 rounded-xl text-[12px] font-bold text-[#37465E] cursor-pointer"
                         >
                           {verifyBusy === 'resend' ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -428,34 +428,34 @@ export function ProfileButton({
                   )}
 
                   {displayError && (
-                    <div className="flex items-start gap-2 text-[11.5px] font-semibold text-[#B91C1C] bg-[#FEE2E2] border border-[#FCA5A5]/60 px-3 py-2 rounded-xl leading-snug">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>{displayError}</span>
+                    <div className="auth-error-box flex items-start gap-2 text-[12px] font-semibold px-3 py-2.5 rounded-xl leading-snug">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="min-w-0 break-words">{displayError}</span>
                     </div>
                   )}
 
                   {formNotice && (
-                    <div className="flex items-start gap-2 text-[11.5px] font-semibold text-[#047857] bg-[#D1FAE5] border border-[#6EE7B7]/60 px-3 py-2 rounded-xl leading-snug">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                      <span>{formNotice}</span>
+                    <div className="auth-notice-box flex items-start gap-2 text-[12px] font-semibold px-3 py-2.5 rounded-xl leading-snug">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="min-w-0 break-words">{formNotice}</span>
                     </div>
                   )}
 
-                  <div className="bg-[#E1E8F3] grid grid-cols-3 gap-2 p-2.5 rounded-2xl text-center">
+                  <div className="auth-stats-box grid grid-cols-3 p-3 rounded-2xl text-center">
                     <div>
-                      <div className="font-mono text-[17px] font-bold text-[#B45A00] tabular-nums leading-tight">
+                      <div className="font-mono text-[18px] font-bold text-[#B45A00] tabular-nums leading-tight">
                         {solveCount}
                       </div>
                       <div className="text-[11px] font-semibold text-[#526179] mt-0.5">Solves</div>
                     </div>
-                    <div className="border-x border-[#94A3C2]/30">
-                      <div className="font-mono text-[17px] font-bold text-[#1F2937] tabular-nums leading-tight">
+                    <div className="auth-stats-divider">
+                      <div className="font-mono text-[18px] font-bold text-[#1F2937] tabular-nums leading-tight">
                         {learnedCount}
                       </div>
                       <div className="text-[11px] font-semibold text-[#526179] mt-0.5">Learned</div>
                     </div>
                     <div>
-                      <div className="font-mono text-[17px] font-bold text-[#1F2937] tabular-nums leading-tight">
+                      <div className="font-mono text-[18px] font-bold text-[#1F2937] tabular-nums leading-tight">
                         {favoriteCount}
                       </div>
                       <div className="text-[11px] font-semibold text-[#526179] mt-0.5">Saved</div>
@@ -465,25 +465,25 @@ export function ProfileButton({
                   <button
                     type="button"
                     onClick={() => void handleSignOut()}
-                    className="clay-btn w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-[13px] font-bold text-[#B91C1C] hover:text-[#991B1B] cursor-pointer"
+                    className="clay-btn w-full h-11 flex items-center justify-center gap-2 px-4 rounded-2xl text-[13.5px] font-bold text-[#B91C1C] hover:text-[#991B1B] cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     Sign Out
                   </button>
                 </div>
               ) : (
-                /* ---- COMPACT, ZERO-SCROLL SWITCHABLE SIGN IN / SIGN UP FORM ---- */
-                <div className="flex flex-col gap-3">
-                  {/* Compact horizontal brand header */}
-                  <div className="flex items-center gap-3 pr-9">
-                    <div className="w-10 h-10 rounded-xl bg-white shadow-[0_3px_10px_rgba(148,166,198,0.28)] flex items-center justify-center shrink-0">
+                /* ---- CLEAN, SOLID, FULL-WIDTH SIGN IN / SIGN UP FORM ---- */
+                <div className="flex flex-col gap-3.5">
+                  {/* Brand header */}
+                  <div className="flex items-center gap-3 pr-10">
+                    <div className="auth-logo-box w-11 h-11 flex items-center justify-center shrink-0">
                       <BrandLogo />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="font-display text-[19px] font-bold text-[#1F2937] leading-tight">
+                      <h2 className="font-display text-[20px] font-bold text-[#1F2937] leading-tight">
                         {isSignUp ? 'Create account' : 'Welcome back'}
                       </h2>
-                      <p className="text-[12px] font-medium text-[#526179] leading-snug truncate">
+                      <p className="text-[12px] font-medium text-[#526179] leading-snug mt-0.5">
                         {isSignUp
                           ? 'Save your solves & progress everywhere.'
                           : 'Sign in to sync your solves & progress.'}
@@ -491,26 +491,18 @@ export function ProfileButton({
                     </div>
                   </div>
 
-                  {/* Smooth GPU-accelerated segmented switcher */}
+                  {/* Rock-solid 2-column segmented switcher */}
                   <div
-                    className="relative grid grid-cols-2 p-1 rounded-2xl bg-[#E1E8F3]"
+                    className="auth-tab-track"
                     role="tablist"
                     aria-label="Authentication mode"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={`absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-xl bg-white shadow-[0_2px_8px_rgba(148,166,198,0.38)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-                        isSignUp ? 'translate-x-full' : 'translate-x-0'
-                      }`}
-                    />
                     <button
                       type="button"
                       role="tab"
                       aria-selected={!isSignUp}
                       onClick={() => switchMode('signin')}
-                      className={`relative z-10 py-1.5 rounded-xl text-[12.5px] font-bold transition-colors cursor-pointer ${
-                        !isSignUp ? 'text-[#B45A00]' : 'text-[#526179] hover:text-[#1F2937]'
-                      }`}
+                      className={`auth-tab-btn ${!isSignUp ? 'auth-tab-btn-active' : ''}`}
                     >
                       Sign In
                     </button>
@@ -519,166 +511,167 @@ export function ProfileButton({
                       role="tab"
                       aria-selected={isSignUp}
                       onClick={() => switchMode('signup')}
-                      className={`relative z-10 py-1.5 rounded-xl text-[12.5px] font-bold transition-colors cursor-pointer ${
-                        isSignUp ? 'text-[#B45A00]' : 'text-[#526179] hover:text-[#1F2937]'
-                      }`}
+                      className={`auth-tab-btn ${isSignUp ? 'auth-tab-btn-active' : ''}`}
                     >
                       Sign Up
                     </button>
                   </div>
 
-                  {/* Single persistent form (no remounting / zero height snap) */}
+                  {/* Clean full-width stacked form (zero shifting on any device/WebView) */}
                   <form
                     onSubmit={(e) => void handleSubmit(e)}
-                    className="flex flex-col"
+                    className="flex flex-col gap-3"
                     noValidate
                   >
-                    {/* Collapsible Full Name row (Sign Up only) */}
-                    <div
-                      className={`grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        isSignUp
-                          ? 'grid-rows-[1fr] opacity-100'
-                          : 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                      }`}
-                      aria-hidden={!isSignUp}
-                    >
-                      <div className="overflow-hidden">
-                        <label className="flex flex-col gap-1 pb-2.5">
-                          <span className="text-[11.5px] font-bold text-[#37465E] pl-1">
-                            Full Name
-                          </span>
-                          <div className="relative">
-                            <UserIcon className="w-4 h-4 text-[#76859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              type="text"
-                              autoComplete="name"
-                              value={fullName}
-                              onChange={(e) => setFullName(e.target.value)}
-                              placeholder="Your name"
-                              disabled={busy || !isSignUp}
-                              tabIndex={isSignUp ? 0 : -1}
-                              className="w-full rounded-xl bg-[#E8EEF7] border border-[#D4DEEE] py-2 pl-9 pr-3 text-[13px] font-medium text-[#1F2937] placeholder:text-[#7C8AA3] focus:outline-none focus:bg-white focus:border-[#F59E0B] focus:ring-2 focus:ring-[#F59E0B]/20 transition-colors"
-                            />
-                          </div>
+                    {isSignUp && (
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="auth-full-name"
+                          className="text-[12px] font-bold text-[#37465E] pl-0.5 leading-none"
+                        >
+                          Full Name
                         </label>
+                        <div className="auth-field-wrap">
+                          <span className="auth-field-icon" aria-hidden="true">
+                            <UserIcon className="w-[17px] h-[17px]" strokeWidth={2} />
+                          </span>
+                          <input
+                            id="auth-full-name"
+                            type="text"
+                            autoComplete="name"
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            placeholder="Your name"
+                            disabled={busy}
+                            className="auth-input"
+                          />
+                        </div>
                       </div>
-                    </div>
+                    )}
 
-                    {/* Email field (always mounted) */}
-                    <label className="flex flex-col gap-1 pb-2.5">
-                      <span className="text-[11.5px] font-bold text-[#37465E] pl-1">Email</span>
-                      <div className="relative">
-                        <Mail className="w-4 h-4 text-[#76859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="flex flex-col gap-1.5">
+                      <label
+                        htmlFor="auth-email"
+                        className="text-[12px] font-bold text-[#37465E] pl-0.5 leading-none"
+                      >
+                        Email
+                      </label>
+                      <div className="auth-field-wrap">
+                        <span className="auth-field-icon" aria-hidden="true">
+                          <Mail className="w-[17px] h-[17px]" strokeWidth={2} />
+                        </span>
                         <input
+                          id="auth-email"
                           type="email"
+                          inputMode="email"
                           autoComplete="email"
+                          autoCapitalize="none"
+                          autoCorrect="off"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder="you@example.com"
                           disabled={busy}
-                          className="w-full rounded-xl bg-[#E8EEF7] border border-[#D4DEEE] py-2 pl-9 pr-3 text-[13px] font-medium text-[#1F2937] placeholder:text-[#7C8AA3] focus:outline-none focus:bg-white focus:border-[#F59E0B] focus:ring-2 focus:ring-[#F59E0B]/20 transition-colors"
+                          className="auth-input"
                         />
-                      </div>
-                    </label>
-
-                    {/* Password row — smoothly expands Confirm Password side-by-side on Sign Up */}
-                    <div
-                      className={`grid transition-[grid-template-columns] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] pb-3 ${
-                        isSignUp ? 'grid-cols-[1fr_1fr]' : 'grid-cols-[1fr_0fr]'
-                      }`}
-                    >
-                      <label className="flex flex-col gap-1 min-w-0">
-                        <div className="flex items-center justify-between px-1 gap-1">
-                          <span className="text-[11.5px] font-bold text-[#37465E]">Password</span>
-                          {!isSignUp && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleForgotPassword()}
-                              className="text-[11px] font-bold text-[#B45A00] hover:underline cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                            >
-                              {resetBusy ? 'Sending...' : 'Forgot?'}
-                            </button>
-                          )}
-                        </div>
-                        <div className="relative">
-                          {!isSignUp && (
-                            <Lock className="w-4 h-4 text-[#76859F] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          )}
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            autoComplete={isSignUp ? 'new-password' : 'current-password'}
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder={isSignUp ? '6+ chars' : 'Enter password'}
-                            disabled={busy}
-                            className={`w-full rounded-xl bg-[#E8EEF7] border border-[#D4DEEE] py-2 pr-8 text-[13px] font-medium text-[#1F2937] placeholder:text-[#7C8AA3] focus:outline-none focus:bg-white focus:border-[#F59E0B] focus:ring-2 focus:ring-[#F59E0B]/20 transition-colors ${
-                              isSignUp ? 'pl-3' : 'pl-9'
-                            }`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((v) => !v)}
-                            className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#76859F] hover:text-[#1F2937] cursor-pointer"
-                            aria-label={showPassword ? 'Hide password' : 'Show password'}
-                            tabIndex={-1}
-                          >
-                            {showPassword ? (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </label>
-
-                      <div
-                        className={`overflow-hidden min-w-0 transition-opacity duration-150 ${
-                          isSignUp ? 'opacity-100' : 'opacity-0 pointer-events-none'
-                        }`}
-                        aria-hidden={!isSignUp}
-                      >
-                        <label className="flex flex-col gap-1 pl-2.5 min-w-0">
-                          <span className="text-[11.5px] font-bold text-[#37465E] pl-1 whitespace-nowrap">
-                            Confirm
-                          </span>
-                          <div className="relative">
-                            <input
-                              type={showConfirmPassword ? 'text' : 'password'}
-                              autoComplete="new-password"
-                              value={confirmPassword}
-                              onChange={(e) => setConfirmPassword(e.target.value)}
-                              placeholder="Repeat"
-                              disabled={busy || !isSignUp}
-                              tabIndex={isSignUp ? 0 : -1}
-                              className="w-full rounded-xl bg-[#E8EEF7] border border-[#D4DEEE] py-2 pl-3 pr-8 text-[13px] font-medium text-[#1F2937] placeholder:text-[#7C8AA3] focus:outline-none focus:bg-white focus:border-[#F59E0B] focus:ring-2 focus:ring-[#F59E0B]/20 transition-colors"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setShowConfirmPassword((v) => !v)}
-                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-[#76859F] hover:text-[#1F2937] cursor-pointer"
-                              aria-label={
-                                showConfirmPassword
-                                  ? 'Hide confirm password'
-                                  : 'Show confirm password'
-                              }
-                              tabIndex={-1}
-                            >
-                              {showConfirmPassword ? (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                        </label>
                       </div>
                     </div>
 
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between px-0.5">
+                        <label
+                          htmlFor="auth-password"
+                          className="text-[12px] font-bold text-[#37465E] leading-none"
+                        >
+                          Password
+                        </label>
+                        {!isSignUp && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleForgotPassword()}
+                            className="text-[11.5px] font-bold text-[#B45A00] hover:underline cursor-pointer disabled:opacity-50 leading-none"
+                          >
+                            {resetBusy ? 'Sending...' : 'Forgot?'}
+                          </button>
+                        )}
+                      </div>
+                      <div className="auth-field-wrap">
+                        <span className="auth-field-icon" aria-hidden="true">
+                          <Lock className="w-[17px] h-[17px]" strokeWidth={2} />
+                        </span>
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={isSignUp ? 'new-password' : 'current-password'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={isSignUp ? 'At least 6 characters' : 'Enter password'}
+                          disabled={busy}
+                          className="auth-input"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          className="auth-eye-btn"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          tabIndex={-1}
+                        >
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isSignUp && (
+                      <div className="flex flex-col gap-1.5">
+                        <label
+                          htmlFor="auth-confirm-password"
+                          className="text-[12px] font-bold text-[#37465E] pl-0.5 leading-none"
+                        >
+                          Confirm Password
+                        </label>
+                        <div className="auth-field-wrap">
+                          <span className="auth-field-icon" aria-hidden="true">
+                            <Lock className="w-[17px] h-[17px]" strokeWidth={2} />
+                          </span>
+                          <input
+                            id="auth-confirm-password"
+                            type={showConfirmPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="Repeat password"
+                            disabled={busy}
+                            className="auth-input"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowConfirmPassword((v) => !v)}
+                            className="auth-eye-btn"
+                            aria-label={
+                              showConfirmPassword
+                                ? 'Hide confirm password'
+                                : 'Show confirm password'
+                            }
+                            tabIndex={-1}
+                          >
+                            {showConfirmPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {displayError && (
-                      <div className="flex items-start gap-2 text-[11.5px] font-semibold text-[#B91C1C] bg-[#FEE2E2] border border-[#FCA5A5]/60 px-3 py-2 rounded-xl mb-2.5 leading-snug">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <div className="flex-1 min-w-0">
+                      <div className="auth-error-box flex items-start gap-2 text-[12px] font-semibold px-3 py-2.5 rounded-xl leading-snug">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div className="flex-1 min-w-0 break-words">
                           <span>{displayError}</span>
                           {!isSignUp && displayError.includes('Sign Up') && (
                             <button
@@ -694,16 +687,16 @@ export function ProfileButton({
                     )}
 
                     {formNotice && (
-                      <div className="flex items-start gap-2 text-[11.5px] font-semibold text-[#047857] bg-[#D1FAE5] border border-[#6EE7B7]/60 px-3 py-2 rounded-xl mb-2.5 leading-snug">
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                        <span>{formNotice}</span>
+                      <div className="auth-notice-box flex items-start gap-2 text-[12px] font-semibold px-3 py-2.5 rounded-xl leading-snug">
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 break-words">{formNotice}</span>
                       </div>
                     )}
 
                     <button
                       type="submit"
                       disabled={busy}
-                      className="clay-btn-primary w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl text-[13.5px] font-bold cursor-pointer"
+                      className="clay-btn-primary w-full h-11 mt-0.5 flex items-center justify-center gap-2 px-4 rounded-2xl text-[14px] font-bold cursor-pointer"
                     >
                       {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                       {isSignUp ? 'Create Account' : 'Sign In'}
@@ -712,11 +705,11 @@ export function ProfileButton({
 
                   {/* Divider */}
                   <div className="flex items-center gap-3">
-                    <div className="h-px flex-1 bg-[#CBD5E6]" />
-                    <span className="text-[10.5px] font-bold uppercase tracking-wider text-[#76859F]">
+                    <div className="auth-divider-line" />
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#76859F]">
                       or
                     </span>
-                    <div className="h-px flex-1 bg-[#CBD5E6]" />
+                    <div className="auth-divider-line" />
                   </div>
 
                   {/* Google Sign In */}
@@ -724,7 +717,7 @@ export function ProfileButton({
                     type="button"
                     disabled={busy}
                     onClick={() => void handleGoogleClick()}
-                    className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-2xl bg-white border border-[#D4DEEE] text-[13px] font-bold text-[#1F2937] shadow-[0_2px_8px_rgba(148,166,198,0.2)] hover:bg-[#F8FAFD] active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                    className="auth-google-btn"
                   >
                     {googleBusy ? (
                       <Loader2 className="w-4 h-4 animate-spin text-[#526179]" />
@@ -735,7 +728,7 @@ export function ProfileButton({
                   </button>
 
                   {/* Footer switch prompt */}
-                  <p className="text-center text-[12px] font-medium text-[#526179]">
+                  <p className="text-center text-[12.5px] font-medium text-[#526179] pt-0.5">
                     {isSignUp ? (
                       <>
                         Already have an account?{' '}

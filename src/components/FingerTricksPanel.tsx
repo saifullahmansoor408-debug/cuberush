@@ -42,7 +42,7 @@ export function FingerTricksPanel({
               type="button"
               onClick={() => onSelectLesson(l)}
               className={`flex items-center justify-between gap-2 py-2.5 px-3 rounded-2xl text-left transition-all cursor-pointer ${
-                active ? 'clay-card-active' : 'hover:bg-white/60 text-[#334155]'
+                active ? 'clay-card-active' : 'cr-row-hover text-[#334155]'
               }`}
             >
               <div className="min-w-0">

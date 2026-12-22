@@ -32,6 +32,7 @@ import {
   type StudioRunPhase,
   type StudioStage,
 } from './components/CreateVideoPanel';
+import { VideoEditorModal } from './components/VideoEditorModal';
 import { PartyPopperOverlay, type PartyPopperHandle } from './components/PartyPopperOverlay';
 import {
   applyMovesToStickers,
@@ -57,7 +58,7 @@ import type {
 } from './cube/types';
 import type { GuideStep } from './data/beginnerGuide';
 import type { FingerTrickLesson } from './data/fingerTricks';
-import { buildFlagStickers, PATTERN_CATEGORIES, type CubePattern } from './data/patterns';
+import { PATTERN_CATEGORIES, type CubePattern } from './data/patterns';
 import { PLL_CASES } from './data/pllCases';
 import { cubeAudio } from './lib/audio';
 import { useFirebase } from './lib/FirebaseContext';
@@ -220,9 +221,11 @@ export default function App() {
   const [studioCompletedMoves, setStudioCompletedMoves] = useState(0);
   const [studioVideo, setStudioVideo] = useState<StudioRecordedAsset | null>(null);
   const [studioThumb, setStudioThumb] = useState<StudioThumbnailAsset | null>(null);
+  const [studioEditorOpen, setStudioEditorOpen] = useState(false);
   const studioRunIdRef = useRef(0);
   const studioTimerRef = useRef<number | null>(null);
   const studioVideoUrlRef = useRef<string | null>(null);
+  const studioRawVideoUrlRef = useRef<string | null>(null);
   const studioThumbUrlRef = useRef<string | null>(null);
 
   const clearStudioTimer = useCallback(() => {
@@ -237,6 +240,12 @@ export default function App() {
       URL.revokeObjectURL(studioVideoUrlRef.current);
       studioVideoUrlRef.current = null;
     }
+    if (studioRawVideoUrlRef.current) {
+      if (studioRawVideoUrlRef.current !== studioVideoUrlRef.current) {
+        URL.revokeObjectURL(studioRawVideoUrlRef.current);
+      }
+      studioRawVideoUrlRef.current = null;
+    }
     if (studioThumbUrlRef.current) {
       URL.revokeObjectURL(studioThumbUrlRef.current);
       studioThumbUrlRef.current = null;
@@ -250,6 +259,7 @@ export default function App() {
     cubeRef.current?.clearQueue();
     cubeRef.current?.setRecordingMode(false);
     cubeRef.current?.restoreAfterLiftOut();
+    setStudioEditorOpen(false);
     setStudioActiveMoveIdx(null);
     setStudioCompletedMoves(0);
     setStudioStage('input');
@@ -306,6 +316,7 @@ export default function App() {
     clearStudioTimer();
     studioRec.abortStudioRecording();
     revokeStudioAssets();
+    setStudioEditorOpen(false);
     setStudioVideo(null);
     setStudioThumb(null);
     setStudioPlan(null);
@@ -333,6 +344,7 @@ export default function App() {
       clearStudioTimer();
       studioRec.abortStudioRecording();
       revokeStudioAssets();
+      setStudioEditorOpen(false);
       setStudioVideo(null);
       setStudioThumb(null);
       setStudioError(null);
@@ -357,7 +369,6 @@ export default function App() {
                   category: studioSelectedPattern.category,
                   alg: studioSelectedPattern.alg,
                   description: studioSelectedPattern.description,
-                  isDisplayPreset: !studioSelectedPattern.alg,
                 }
               : undefined,
           });
@@ -383,16 +394,11 @@ export default function App() {
         return;
       }
 
-      // Prepare crisp HD 3D cube: display-only flag/icon presets start showing the pattern;
-      // algorithm patterns start solved so the recorded moves build them live.
+      // Prepare crisp HD 3D cube: start solved so recorded moves build the pattern live.
       cubeRef.current?.clearQueue();
       cubeRef.current?.setRecordingMode(true);
       cubeRef.current?.setCameraPreset('iso');
-      if (studioSelectedPattern && !studioSelectedPattern.alg) {
-        cubeRef.current?.syncStickers(buildFlagStickers(studioSelectedPattern));
-      } else {
-        cubeRef.current?.syncStickers(createSolvedStickers());
-      }
+      cubeRef.current?.syncStickers(createSolvedStickers());
 
       setStudioRunPhase('intro');
       const recStart = studioRec.startStudioRecording(canvas, studioAspect, {
@@ -430,12 +436,11 @@ export default function App() {
         const performStep = (idx: number) => {
           if (runId !== studioRunIdRef.current) return;
           if (idx >= activePlan.moves.length) {
-            // Hold final pattern briefly, capture thumbnail, then play outro
+            // Showcase the completed pattern cleanly for ~2.4s, then start outro immediately
             setStudioRunPhase('thumbnail');
-            studioTimerRef.current = window.setTimeout(() => {
-              studioTimerRef.current = null;
-              if (runId !== studioRunIdRef.current) return;
 
+            window.setTimeout(() => {
+              if (runId !== studioRunIdRef.current) return;
               void studioRec
                 .generateStudioThumbnail(canvas, {
                   title: activePlan.title,
@@ -454,42 +459,53 @@ export default function App() {
                     studioThumbUrlRef.current = thumbAsset.url;
                     setStudioThumb(thumbAsset);
                   }
-
-                  setStudioRunPhase('outro');
-                  studioRec.updateOverlay({
-                    phase: 'outro',
-                    activeIdx: null,
-                    completedCount: activePlan.moves.length,
-                  });
-
-                  let outroSettled = false;
-                  const sealRecording = () => {
-                    if (outroSettled || runId !== studioRunIdRef.current) return;
-                    outroSettled = true;
-                    clearStudioTimer();
-                    void studioRec.stopStudioRecording().then((asset) => {
-                      cubeRef.current?.setRecordingMode(false);
-                      cubeRef.current?.restoreAfterLiftOut();
-                      if (runId !== studioRunIdRef.current) {
-                        if (asset) URL.revokeObjectURL(asset.url);
-                        return;
-                      }
-                      if (!asset) {
-                        setStudioError('Recorded clip was empty. Please try again.');
-                        setStudioStage('input');
-                        return;
-                      }
-                      studioVideoUrlRef.current = asset.url;
-                      setStudioVideo(asset);
-                      setStudioActiveMoveIdx(null);
-                      setStudioStage('review');
-                    });
-                  };
-
-                  studioTimerRef.current = window.setTimeout(sealRecording, 9500);
-                  cubeRef.current?.playLiftOut(sealRecording);
                 });
-            }, 850);
+            }, 350);
+
+            studioTimerRef.current = window.setTimeout(() => {
+              studioTimerRef.current = null;
+              if (runId !== studioRunIdRef.current) return;
+
+              setStudioRunPhase('outro');
+              studioRec.updateOverlay({
+                phase: 'outro',
+                activeIdx: null,
+                completedCount: activePlan.moves.length,
+              });
+
+              let outroSettled = false;
+              const sealRecording = () => {
+                if (outroSettled || runId !== studioRunIdRef.current) return;
+                outroSettled = true;
+                clearStudioTimer();
+                void studioRec.stopStudioRecording().then((asset) => {
+                  cubeRef.current?.setRecordingMode(false);
+                  cubeRef.current?.restoreAfterLiftOut();
+                  if (runId !== studioRunIdRef.current) {
+                    if (asset) {
+                      URL.revokeObjectURL(asset.url);
+                      if (asset.rawUrl && asset.rawUrl !== asset.url) {
+                        URL.revokeObjectURL(asset.rawUrl);
+                      }
+                    }
+                    return;
+                  }
+                  if (!asset) {
+                    setStudioError('Recorded clip was empty. Please try again.');
+                    setStudioStage('input');
+                    return;
+                  }
+                  studioVideoUrlRef.current = asset.url;
+                  studioRawVideoUrlRef.current = asset.rawUrl ?? null;
+                  setStudioVideo(asset);
+                  setStudioActiveMoveIdx(null);
+                  setStudioStage('review');
+                });
+              };
+
+              studioTimerRef.current = window.setTimeout(sealRecording, 9500);
+              cubeRef.current?.playLiftOut(sealRecording);
+            }, 2400);
             return;
           }
 
@@ -815,7 +831,10 @@ export default function App() {
         });
       } catch (err) {
         if (active) {
-          setSyncError(err instanceof Error ? err.message : 'Cloud sync error.');
+          const msg = err instanceof Error ? err.message : 'Cloud sync error.';
+          if (!msg.toLowerCase().includes('offline') && !msg.toLowerCase().includes('unavailable')) {
+            setSyncError(msg);
+          }
         }
       }
     })();
@@ -877,10 +896,7 @@ export default function App() {
   }, [activeTab, activeTrickLessonId, trickStepIdx, liveFingerTricks]);
 
   const getPatternStickers = useCallback((pattern: CubePattern): StickerState[] => {
-    if (pattern.alg) {
-      return applyMovesToStickers(createSolvedStickers(), pattern.alg);
-    }
-    return buildFlagStickers(pattern);
+    return applyMovesToStickers(createSolvedStickers(), pattern.alg);
   }, []);
 
   const clearPatternTimer = useCallback(() => {
@@ -914,11 +930,7 @@ export default function App() {
       setSelectedPattern(pattern);
       const next = getPatternStickers(pattern);
       cubeRef.current?.syncStickers(next);
-      cubeRef.current?.setCameraPreset(
-        pattern.category === 'Flags' || pattern.category === 'Letters' || pattern.category === 'Icons'
-          ? 'front'
-          : 'iso'
-      );
+      cubeRef.current?.setCameraPreset('iso');
       cubeRef.current?.playDropIn();
     },
     [clearPatternTimer, getPatternStickers]
@@ -1246,6 +1258,7 @@ export default function App() {
           ? applyMovesToStickers(createSolvedStickers(), step.setupAlg)
           : createSolvedStickers();
         syncDisplayState(state, true);
+        cubeRef.current?.setCameraPreset('iso');
       }
     },
     [
@@ -2110,14 +2123,17 @@ export default function App() {
     });
   };
 
+  const studioEditorActive = Boolean(studioEditorOpen && isAdmin && studioVideo);
+
   const show3DStage =
-    activeTab === 'play' ||
-    activeTab === 'solver' ||
-    (activeTab === 'patterns' && (selectedPattern !== null || isCreatingPattern)) ||
-    activeTab === 'practice' ||
-    activeTab === 'finger-tricks' ||
-    activeTab === 'guide' ||
-    (isAdmin && activeTab === 'create-video');
+    !studioEditorActive &&
+    (activeTab === 'play' ||
+      activeTab === 'solver' ||
+      (activeTab === 'patterns' && (selectedPattern !== null || isCreatingPattern)) ||
+      activeTab === 'practice' ||
+      activeTab === 'finger-tricks' ||
+      activeTab === 'guide' ||
+      (isAdmin && activeTab === 'create-video'));
 
   useEffect(() => {
     if (!show3DStage && isRecording) {
@@ -2156,6 +2172,13 @@ export default function App() {
 
   return (
     <div className="h-full w-full overflow-hidden flex flex-col bg-[#E7ECF5] text-[#1F2937]">
+      <div
+        className={
+          studioEditorActive
+            ? 'hidden'
+            : 'h-full w-full overflow-hidden flex flex-col'
+        }
+      >
       <AppHeader
         onSelectHome={() => handleSelectTab('play')}
         rightSlot={
@@ -2197,6 +2220,7 @@ export default function App() {
               speed={prefs.speed}
               interactiveMode={cubeInteractiveMode}
               fullPreview={isCubeMaximized}
+              paused={!show3DStage}
               initialStickers={
                 activeTab === 'solver'
                   ? solverStickers
@@ -2206,7 +2230,7 @@ export default function App() {
               }
               onMoveApplied={handleMoveApplied}
               onQueueEmpty={handleQueueEmpty}
-              onStickerPicked={(pos, normal) => handlePaintSticker(pos, normal)}
+              onStickerPicked={handlePaintSticker}
               onBlastStateChange={setBlastState}
               onBlastComplete={() => {
                 popperRef.current?.trigger();
@@ -2601,16 +2625,6 @@ export default function App() {
               onStepBack={handlePatternStepBack}
               onJumpToStep={handlePatternJumpToStep}
               onShowFinal={handlePatternShowFinal}
-              onReplayDrop={() => handleOpenPattern(selectedPattern)}
-              onResetSolved={() => {
-                cubeRef.current?.clearQueue();
-                setPatternPlaying(false);
-                setPatternPerformingIdx(null);
-                setPatternShowingFinal(false);
-                setPatternStepIdx(0);
-                cubeRef.current?.syncStickers(createSolvedStickers());
-                cubeRef.current?.playDropIn();
-              }}
               canDelete={isAdmin && Boolean(selectedPattern.isCustom)}
               onDeletePattern={handleDeleteCustomPattern}
             />
@@ -2770,6 +2784,7 @@ export default function App() {
             onApproveVideo={() => setStudioStage('publish')}
             onRedoVideo={() => void startStudioProduction(studioPlan ?? undefined)}
             onUpdatePlan={setStudioPlan}
+            onOpenEditor={() => setStudioEditorOpen(true)}
             onOpenConnections={() => handleSelectTab('connections')}
             onResetStudio={handleResetStudio}
           />
@@ -2779,11 +2794,47 @@ export default function App() {
       </main>
 
       <BottomNav activeTab={activeTab} onSelectTab={handleSelectTab} isAdmin={isAdmin} />
+      </div>
+
+      {/* Fullscreen CapCut-Style Studio Video Editor (hides 3D cube & studio chrome while open) */}
+      {studioEditorActive && studioVideo && (
+        <VideoEditorModal
+          asset={studioVideo}
+          onClose={() => setStudioEditorOpen(false)}
+          onExportDone={(updated) => {
+            if (
+              studioVideoUrlRef.current &&
+              studioVideoUrlRef.current !== updated.url &&
+              studioVideoUrlRef.current !== studioRawVideoUrlRef.current
+            ) {
+              URL.revokeObjectURL(studioVideoUrlRef.current);
+            }
+            studioVideoUrlRef.current = updated.url;
+            setStudioVideo(updated);
+            if (updated.editorProject) {
+              const p = updated.editorProject;
+              setStudioPlan((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      title: p.titleLayer.title,
+                      badge: p.titleLayer.badge,
+                      hook: p.titleLayer.hook,
+                      accentColor: p.accentColor,
+                      moves: [...p.algLayer.moves],
+                    }
+                  : prev
+              );
+            }
+            setStudioEditorOpen(false);
+          }}
+        />
+      )}
 
       {/* Inline Claymorphism Video Preview Modal for Recorded 3D Cube Clip */}
       {showVideoPreview && recordedClip && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1E293B]/45 backdrop-blur-sm"
+          className="video-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
           onClick={() => setShowVideoPreview(false)}
         >
           <div

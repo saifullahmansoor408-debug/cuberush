@@ -6,6 +6,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -88,7 +91,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        settings.setCacheMode(isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK);
         // Disable desktop overview scaling & system text zoom so mobile viewport and bottom nav stay exact
         settings.setUseWideViewPort(false);
         settings.setLoadWithOverviewMode(false);
@@ -125,7 +128,10 @@ public class MainActivity extends AppCompatActivity {
                             InputStream stream = getAssets().open(assetPath);
                             Map<String, String> headers = new HashMap<>();
                             headers.put("Access-Control-Allow-Origin", "*");
-                            headers.put("Cache-Control", "no-store");
+                            headers.put(
+                                    "Cache-Control",
+                                    path.endsWith(".html") ? "no-cache" : "public, max-age=31536000, immutable"
+                            );
                             String encoding = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json")
                                     ? "UTF-8"
                                     : null;
@@ -200,10 +206,28 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
+    private boolean isNetworkAvailable() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception ignored) {
+            return true;
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        if (webView != null) webView.onResume();
+        if (webView != null) {
+            webView.getSettings().setCacheMode(
+                    isNetworkAvailable() ? WebSettings.LOAD_DEFAULT : WebSettings.LOAD_CACHE_ELSE_NETWORK
+            );
+            webView.onResume();
+        }
     }
 
     @Override

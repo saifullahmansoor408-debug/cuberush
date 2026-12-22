@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Compass,
   Download,
   ExternalLink,
   Facebook,
+  Globe,
   ImagePlus,
   Instagram,
   LayoutGrid,
@@ -16,6 +19,7 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Scissors,
   Search,
   Share2,
   Sparkles,
@@ -26,15 +30,21 @@ import {
 } from 'lucide-react';
 import {
   blobToBase64,
+  fetchDailyVideoIdeas,
   fetchOAuthStatus,
+  getLocalDateKey,
   publishToSocialPlatform,
+  readCachedDailyIdeas,
   regeneratePlatformMetadata,
+  type DailyIdeasResponse,
+  type DailyVideoIdea,
   type OAuthStatusResponse,
   type SocialProvider,
   type VideoPlan,
 } from '../lib/adminApi';
-import { COLOR_HEX } from '../cube/types';
+import { parseAlgorithm } from '../cube/notation';
 import { PATTERN_CATEGORIES, type CubePattern } from '../data/patterns';
+import { Pattern3DCube } from './Pattern3DCube';
 import { shareVideoToSocialApp } from '../lib/nativeShare';
 import {
   triggerStudioDownload,
@@ -87,6 +97,7 @@ interface CreateVideoPanelProps {
   onApproveVideo: () => void;
   onRedoVideo: () => void;
   onUpdatePlan: (next: VideoPlan) => void;
+  onOpenEditor: () => void;
   onOpenConnections: () => void;
   onResetStudio: () => void;
 }
@@ -126,6 +137,7 @@ export function CreateVideoPanel({
   onApproveVideo,
   onRedoVideo,
   onUpdatePlan,
+  onOpenEditor,
   onOpenConnections,
   onResetStudio,
 }: CreateVideoPanelProps) {
@@ -147,6 +159,79 @@ export function CreateVideoPanel({
     instagram: { status: 'idle' },
   });
 
+  // Daily 3 AI-researched cube video ideas
+  const [dailyData, setDailyData] = useState<DailyIdeasResponse | null>(() => readCachedDailyIdeas());
+  const [dailyLoading, setDailyLoading] = useState(false);
+  const [dailyError, setDailyError] = useState<string | null>(null);
+  const [selectedDailyId, setSelectedDailyId] = useState<string | null>(null);
+  const [dailyExpanded, setDailyExpanded] = useState(true);
+  const dailyFetchInFlightRef = useRef(false);
+
+  const algPatterns = useMemo(
+    () => patterns.filter((p) => Boolean(p.alg && parseAlgorithm(p.alg).length > 0)),
+    [patterns]
+  );
+
+  const loadDailyIdeas = async (forceRefresh = false) => {
+    if (dailyFetchInFlightRef.current) return;
+    dailyFetchInFlightRef.current = true;
+    setDailyLoading(true);
+    setDailyError(null);
+    try {
+      const res = await fetchDailyVideoIdeas({
+        forceRefresh,
+        patternNames: algPatterns.map((p) => p.name).slice(0, 40),
+        excludeTitles: forceRefresh ? dailyData?.ideas.map((item) => item.title) ?? [] : [],
+      });
+      setDailyData(res);
+    } catch (err) {
+      setDailyError(
+        err instanceof Error ? err.message : 'Unable to load today’s 3 AI cube video ideas.'
+      );
+    } finally {
+      setDailyLoading(false);
+      dailyFetchInFlightRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (stage !== 'input') return;
+    const todayKey = getLocalDateKey();
+    if (dailyData?.dateKey === todayKey && dailyData.ideas.length === 3) return;
+    void loadDailyIdeas(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stage]);
+
+  const findMatchingPattern = (suggestedName: string): CubePattern | null => {
+    const query = suggestedName.trim().toLowerCase();
+    if (!query) return null;
+    const exact = algPatterns.find((p) => p.name.trim().toLowerCase() === query);
+    if (exact) return exact;
+    return (
+      algPatterns.find(
+        (p) =>
+          p.name.toLowerCase().includes(query) || query.includes(p.name.trim().toLowerCase())
+      ) ?? null
+    );
+  };
+
+  const handleApplyDailyIdea = (item: DailyVideoIdea) => {
+    setSelectedDailyId(item.id);
+    onChangeIdea(item.prompt);
+    onChangeAspect(item.aspectHint);
+    const matched = findMatchingPattern(item.suggestedPatternName);
+    onSelectPattern(matched);
+    setLocalError(null);
+  };
+
+  const formattedTodayLabel = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(new Date());
+    } catch {
+      return getLocalDateKey();
+    }
+  }, []);
+
   const availableCategories = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -160,13 +245,13 @@ export function CreateVideoPanel({
     };
     PATTERN_CATEGORIES.forEach(push);
     customCategories.forEach(push);
-    patterns.forEach((p) => push(p.category));
+    algPatterns.forEach((p) => push(p.category));
     return list;
-  }, [customCategories, patterns]);
+  }, [customCategories, algPatterns]);
 
   const filteredPatterns = useMemo(() => {
     const q = patternSearch.trim().toLowerCase();
-    return patterns.filter((p) => {
+    return algPatterns.filter((p) => {
       if (patternCategory !== 'All' && p.category.toLowerCase() !== patternCategory.toLowerCase()) {
         return false;
       }
@@ -177,14 +262,11 @@ export function CreateVideoPanel({
         (p.description && p.description.toLowerCase().includes(q))
       );
     });
-  }, [patternCategory, patternSearch, patterns]);
+  }, [patternCategory, patternSearch, algPatterns]);
 
   const countPatternMoves = (alg?: string): number => {
     if (!alg) return 0;
-    return alg
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean).length;
+    return parseAlgorithm(alg).length;
   };
 
   useEffect(() => {
@@ -372,7 +454,7 @@ export function CreateVideoPanel({
       {/* Panel Header */}
       <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-[#94A3C2]/20 shrink-0 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-[#FFC152] to-[#F59418] flex items-center justify-center shadow-[0_4px_12px_rgba(245,148,24,0.3)] shrink-0">
+          <div className="w-9 h-9 rounded-2xl cr-badge-amber flex items-center justify-center shadow-[0_4px_12px_rgba(245,148,24,0.3)] shrink-0">
             <Clapperboard className="w-4.5 h-4.5 text-[#3A1F00]" strokeWidth={2.4} />
           </div>
           <div className="min-w-0">
@@ -419,6 +501,188 @@ export function CreateVideoPanel({
         {/* STEP 1: IDEA & PATTERN IMAGE INPUT */}
         {stage === 'input' && (
           <>
+            {/* DAILY 3 AI RESEARCHED CUBE VIDEO IDEAS */}
+            <section className="cr-daily-shell p-3.5 flex flex-col gap-3" aria-label="Daily 3 AI Cube Video Ideas">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl cr-badge-amber flex items-center justify-center shrink-0 shadow-[0_3px_10px_rgba(245,148,24,0.3)]">
+                    <Compass className="w-4 h-4 text-[#3A1F00]" strokeWidth={2.4} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="font-display text-[13.5px] font-extrabold text-[#1F2937] leading-tight">
+                        Daily AI Research
+                      </h3>
+                      <span className="cr-count-active text-[10px] font-extrabold px-2 py-0.5 rounded-md">
+                        3 Ideas • {formattedTodayLabel}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#526179] truncate">
+                      {dailyData?.groundedWithSearch
+                        ? 'Researched live from cubing trends today'
+                        : 'Curated daily cubing & speedcube topics'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void loadDailyIdeas(true)}
+                    disabled={dailyLoading}
+                    title="Research 3 fresh cube ideas for today"
+                    aria-label="Refresh daily AI cube ideas"
+                    className="clay-btn w-8 h-8 flex items-center justify-center text-[#B45A00] cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${dailyLoading ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDailyExpanded((prev) => !prev)}
+                    aria-label={dailyExpanded ? 'Collapse daily ideas' : 'Expand daily ideas'}
+                    className="clay-btn w-8 h-8 flex items-center justify-center text-[#526179] cursor-pointer"
+                  >
+                    {dailyExpanded ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {dailyExpanded && (
+                <>
+                  {dailyLoading && !dailyData && (
+                    <div className="flex flex-col gap-2">
+                      {[1, 2, 3].map((idx) => (
+                        <div key={idx} className="cr-daily-skeleton p-3 flex flex-col gap-2 animate-pulse">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="h-3 w-24 rounded bg-[#CBD5E1]" />
+                            <div className="h-3 w-14 rounded bg-[#CBD5E1]" />
+                          </div>
+                          <div className="h-4 w-3/4 rounded bg-[#CBD5E1]" />
+                          <div className="h-3 w-full rounded bg-[#D7E0EE]" />
+                        </div>
+                      ))}
+                      <div className="text-[11px] font-semibold text-[#526179] text-center pt-0.5">
+                        Researching today’s 3 trending Rubik’s cube video ideas...
+                      </div>
+                    </div>
+                  )}
+
+                  {dailyError && (
+                    <div className="cr-daily-error p-3 flex items-center justify-between gap-2 text-[12px] font-medium">
+                      <span className="min-w-0">{dailyError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void loadDailyIdeas(true)}
+                        disabled={dailyLoading}
+                        className="clay-btn px-2.5 py-1 text-[11px] font-extrabold text-[#B91C1C] shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  {dailyData && dailyData.ideas.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      {dailyData.researchSummary && (
+                        <p className="text-[11px] font-medium text-[#526179] leading-snug px-0.5">
+                          {dailyData.researchSummary}
+                        </p>
+                      )}
+
+                      {dailyData.ideas.slice(0, 3).map((item, idx) => {
+                        const isSelected = selectedDailyId === item.id;
+                        const matchedPattern = findMatchingPattern(item.suggestedPatternName);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => handleApplyDailyIdea(item)}
+                            className={`w-full text-left p-3 cursor-pointer flex flex-col gap-1.5 ${
+                              isSelected ? 'cr-daily-card-selected' : 'cr-daily-card'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="w-5 h-5 rounded-md text-[10.5px] font-extrabold text-white flex items-center justify-center shrink-0"
+                                  style={{ backgroundColor: item.accentColor || '#F59E0B' }}
+                                >
+                                  0{idx + 1}
+                                </span>
+                                <span className="cr-daily-cat-badge text-[10px] font-extrabold px-2 py-0.5 rounded-md truncate">
+                                  {item.category}
+                                </span>
+                              </div>
+                              <span className="text-[10.5px] font-bold text-[#64748B] shrink-0">
+                                {item.aspectHint} • {item.durationLabel}
+                              </span>
+                            </div>
+
+                            <div className="font-display text-[13.5px] font-extrabold text-[#1F2937] leading-snug">
+                              {item.title}
+                            </div>
+
+                            <div className="text-[11.5px] text-[#475569] leading-snug">
+                              {item.hook}
+                            </div>
+
+                            <div className="text-[11px] text-[#64748B] leading-snug">
+                              {item.researchAngle}
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-[10.5px] font-bold text-[#526179] truncate">
+                                {matchedPattern ? `Links pattern: ${matchedPattern.name}` : 'Custom AI 3D story'}
+                              </span>
+                              <span
+                                className={`text-[10.5px] font-extrabold px-2.5 py-1 rounded-lg inline-flex items-center gap-1 shrink-0 ${
+                                  isSelected ? 'cr-daily-use-pill-active' : 'cr-daily-use-pill'
+                                }`}
+                              >
+                                {isSelected ? (
+                                  <>
+                                    <Check className="w-3 h-3" strokeWidth={2.6} />
+                                    Selected
+                                  </>
+                                ) : (
+                                  <>
+                                    Use Idea
+                                    <ArrowRight className="w-3 h-3" strokeWidth={2.4} />
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                      {dailyData.sources && dailyData.sources.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5 px-0.5">
+                          <Globe className="w-3 h-3 text-[#64748B] shrink-0" />
+                          <span className="text-[10px] font-bold text-[#64748B]">Sources:</span>
+                          {dailyData.sources.slice(0, 4).map((src) => (
+                            <a
+                              key={src.url}
+                              href={src.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[10px] font-semibold text-[#2563EB] underline hover:opacity-80 truncate max-w-[130px]"
+                            >
+                              {src.title}
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
             <div className="flex flex-col gap-2">
               <span className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#526179]">
                 Video Format
@@ -517,22 +781,24 @@ export function CreateVideoPanel({
                   Select Pattern (Optional)
                 </span>
                 <span className="text-[11px] font-semibold text-[#64748B]">
-                  {patterns.length} in library
+                  {algPatterns.length} in library
                 </span>
               </div>
 
               {selectedPattern ? (
                 <div className="clay-card-active p-2.5 flex items-center gap-3">
-                  <MiniPatternPreview front={selectedPattern.front} />
+                  <Pattern3DCube
+                    patternId={selectedPattern.id}
+                    alg={selectedPattern.alg}
+                    front={selectedPattern.front}
+                    className="w-12 h-12"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="text-[13px] font-extrabold text-[#1F2937] truncate">
                       {selectedPattern.name}
                     </div>
                     <div className="text-[11px] text-[#526179] truncate">
-                      {selectedPattern.category} •{' '}
-                      {selectedPattern.alg
-                        ? `${countPatternMoves(selectedPattern.alg)} moves`
-                        : '3D Display'}
+                      {selectedPattern.category} • {countPatternMoves(selectedPattern.alg)} moves
                       {selectedPattern.isCustom ? ' • Custom' : ''}
                     </div>
                   </div>
@@ -628,17 +894,21 @@ export function CreateVideoPanel({
                             className={`w-full p-2 rounded-xl flex items-center gap-2.5 text-left cursor-pointer transition-all ${
                               isSelected
                                 ? 'bg-[#FEF3C7] ring-1 ring-[#F59E0B]/60'
-                                : 'bg-white/65 hover:bg-white'
+                                : 'cr-pattern-item'
                             }`}
                           >
-                            <MiniPatternPreview front={pattern.front} className="w-10 h-10" />
+                            <Pattern3DCube
+                              patternId={pattern.id}
+                              alg={pattern.alg}
+                              front={pattern.front}
+                              className="w-11 h-11"
+                            />
                             <div className="min-w-0 flex-1">
                               <div className="text-[12.5px] font-bold text-[#1F2937] truncate">
                                 {pattern.name}
                               </div>
                               <div className="text-[11px] text-[#526179] truncate">
-                                {pattern.category} •{' '}
-                                {moveCount > 0 ? `${moveCount} moves` : '3D Display'}
+                                {pattern.category} • {moveCount} moves
                                 {pattern.isCustom ? ' • Custom' : ''}
                               </div>
                             </div>
@@ -660,6 +930,16 @@ export function CreateVideoPanel({
                 After clicking <strong>Create Video</strong>, our AI plans the algorithm, runs the drop-in intro, performs every turn live with an on-video algorithm bar, generates a thumbnail, and writes custom copy for YouTube, Facebook & Instagram.
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={onStartCreate}
+              disabled={!idea.trim() && !imagePreview && !selectedPattern}
+              className="clay-btn-primary w-full py-3 text-[14px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Wand2 className="w-4 h-4" strokeWidth={2.5} />
+              Create Video
+            </button>
           </>
         )}
 
@@ -762,19 +1042,29 @@ export function CreateVideoPanel({
               </div>
             )}
 
-            <div className="clay-card-sm p-3.5 flex items-center justify-between gap-2 text-[12px]">
+            <div className="clay-card-sm p-3.5 flex items-center justify-between gap-2 flex-wrap text-[12px]">
               <span className="font-semibold text-[#526179]">
                 {recordedVideo.width}×{recordedVideo.height} • {recordedVideo.durationSec}s •{' '}
                 {plan.moves.length} moves
               </span>
-              <button
-                type="button"
-                onClick={() => triggerStudioDownload(recordedVideo.url, recordedVideo.filename)}
-                className="clay-btn px-2.5 py-1.5 text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Save Video
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenEditor}
+                  className="clay-btn-primary px-3 py-1.5 text-[11.5px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Open in Editor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerStudioDownload(recordedVideo.url, recordedVideo.filename)}
+                  className="clay-btn px-2.5 py-1.5 text-[11.5px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Save Video
+                </button>
+              </div>
             </div>
 
             <div className="clay-card-active p-4 rounded-2xl flex flex-col gap-3">
@@ -783,22 +1073,30 @@ export function CreateVideoPanel({
                   Is this video perfect?
                 </h3>
                 <p className="text-[12px] text-[#526179] mt-0.5">
-                  Approve to edit platform titles, tags & upload — or redo to generate a fresh cut.
+                  Customize overlays & timeline in the Editor, approve to publish, or redo for a fresh cut.
                 </p>
               </div>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={onRedoVideo}
-                  className="clay-btn py-2.5 px-3 text-[12.5px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="clay-btn py-2.5 px-3 text-[12px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   Redo Video
                 </button>
                 <button
                   type="button"
+                  onClick={onOpenEditor}
+                  className="clay-btn-primary py-2.5 px-3 text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Open in Editor
+                </button>
+                <button
+                  type="button"
                   onClick={onApproveVideo}
-                  className="clay-btn-green py-2.5 px-3 text-[12.5px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="clay-btn-green py-2.5 px-3 text-[12px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <CheckCircle2 className="w-4 h-4" />
                   Looks Perfect
@@ -812,19 +1110,29 @@ export function CreateVideoPanel({
         {stage === 'publish' && plan && recordedVideo && (
           <div className="flex flex-col gap-4">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => void handleRegenerateCopy()}
-                disabled={regenBusy}
-                className="clay-btn px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {regenBusy ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                Rewrite Copy (AI)
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={onOpenEditor}
+                  className="clay-btn-primary px-3 py-1.5 text-[12px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Open in Editor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRegenerateCopy()}
+                  disabled={regenBusy}
+                  className="clay-btn px-3 py-1.5 text-[12px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {regenBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  Rewrite Copy (AI)
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={onOpenConnections}
@@ -987,62 +1295,52 @@ export function CreateVideoPanel({
         )}
       </div>
 
-      {/* Footer CTA */}
-      <div className="px-4 sm:px-5 py-3.5 border-t border-[#94A3C2]/20 shrink-0 flex items-center gap-2.5">
-        {stage === 'input' && (
-          <button
-            type="button"
-            onClick={onStartCreate}
-            disabled={!idea.trim() && !imagePreview && !selectedPattern}
-            className="clay-btn-primary w-full py-3 text-[14px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Wand2 className="w-4 h-4" strokeWidth={2.5} />
-            Create Video
-          </button>
-        )}
+      {/* Footer CTA for active/review/publish stages */}
+      {stage !== 'input' && (
+        <div className="px-4 sm:px-5 py-3.5 border-t border-[#94A3C2]/20 shrink-0 flex items-center gap-2.5">
+          {stage === 'running' && (
+            <button
+              type="button"
+              onClick={onCancelRun}
+              className="clay-btn-danger w-full py-2.5 text-[13.5px] font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              Stop & Cancel
+            </button>
+          )}
 
-        {stage === 'running' && (
-          <button
-            type="button"
-            onClick={onCancelRun}
-            className="clay-btn-danger w-full py-2.5 text-[13.5px] font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-            Stop & Cancel
-          </button>
-        )}
-
-        {stage === 'review' && (
-          <button
-            type="button"
-            onClick={onResetStudio}
-            className="clay-btn w-full py-2.5 text-[13px] font-bold cursor-pointer"
-          >
-            Start New Video
-          </button>
-        )}
-
-        {stage === 'publish' && (
-          <>
+          {stage === 'review' && (
             <button
               type="button"
               onClick={onResetStudio}
-              className="clay-btn px-4 py-2.5 text-[12.5px] font-bold cursor-pointer shrink-0"
+              className="clay-btn w-full py-2.5 text-[13px] font-bold cursor-pointer"
             >
-              New
+              Start New Video
             </button>
-            <button
-              type="button"
-              onClick={() => void handleUploadAllConnected()}
-              disabled={connectedCount === 0}
-              className="clay-btn-primary flex-1 py-2.5 text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              {connectedCount > 0 ? `Upload All (${connectedCount})` : 'Connect Accounts First'}
-            </button>
-          </>
-        )}
-      </div>
+          )}
+
+          {stage === 'publish' && (
+            <>
+              <button
+                type="button"
+                onClick={onResetStudio}
+                className="clay-btn px-4 py-2.5 text-[12.5px] font-bold cursor-pointer shrink-0"
+              >
+                New
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleUploadAllConnected()}
+                disabled={connectedCount === 0}
+                className="clay-btn-primary flex-1 py-2.5 text-[13px] font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                {connectedCount > 0 ? `Upload All (${connectedCount})` : 'Connect Accounts First'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </aside>
   );
 }
@@ -1128,29 +1426,6 @@ function PlatformActionFooter({
           Share to App
         </button>
       </div>
-    </div>
-  );
-}
-
-function MiniPatternPreview({
-  front,
-  className = 'w-12 h-12',
-}: {
-  front: CubePattern['front'];
-  className?: string;
-}) {
-  return (
-    <div
-      className={`clay-tile-frame grid grid-cols-3 gap-[2px] p-[2px] rounded-lg bg-[#1E293B] shrink-0 ${className}`}
-      aria-hidden="true"
-    >
-      {front.map((color, i) => (
-        <span
-          key={i}
-          className="rounded-[2px]"
-          style={{ backgroundColor: COLOR_HEX[color] }}
-        />
-      ))}
     </div>
   );
 }

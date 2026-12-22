@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { LOGO_URL, type CubeFinish, type FingerTrickStep, type StickerState, type StudioTheme } from '../cube/types';
 import { CubeScene } from '../three/CubeScene';
@@ -30,6 +30,7 @@ interface CubeCanvasProps {
   speed: number;
   interactiveMode: 'play' | 'paint' | 'view';
   fullPreview?: boolean;
+  paused?: boolean;
   initialStickers: StickerState[];
   onMoveApplied?: (move: string) => void;
   onQueueEmpty?: () => void;
@@ -41,7 +42,7 @@ interface CubeCanvasProps {
   onBlastComplete?: () => void;
 }
 
-export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
+const CubeCanvasInner = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
   (
     {
       finish,
@@ -49,6 +50,7 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
       speed,
       interactiveMode,
       fullPreview = false,
+      paused = false,
       initialStickers,
       onMoveApplied,
       onQueueEmpty,
@@ -85,6 +87,7 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
         cubeScene.setTheme(theme);
         cubeScene.setSpeed(speed);
         cubeScene.setInteractiveMode(interactiveMode);
+        cubeScene.setPaused(paused);
         cubeScene.syncStickers(initialStickers);
         cubeScene.playDropIn();
       } catch (err) {
@@ -123,6 +126,10 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
     useEffect(() => {
       sceneRef.current?.setFullPreviewMode(fullPreview);
     }, [fullPreview]);
+
+    useEffect(() => {
+      sceneRef.current?.setPaused(paused);
+    }, [paused]);
 
     useImperativeHandle(ref, () => ({
       enqueueMove: (move, opts) => sceneRef.current?.enqueueMove(move, opts),
@@ -180,4 +187,6 @@ export const CubeCanvas = forwardRef<CubeCanvasHandle, CubeCanvasProps>(
   }
 );
 
-CubeCanvas.displayName = 'CubeCanvas';
+CubeCanvasInner.displayName = 'CubeCanvas';
+
+export const CubeCanvas = memo(CubeCanvasInner);

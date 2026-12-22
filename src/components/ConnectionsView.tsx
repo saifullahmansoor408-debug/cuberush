@@ -54,7 +54,7 @@ const PLATFORMS: PlatformMeta[] = [
     tagline: 'Pick your Google email — channel connects automatically',
     icon: Youtube,
     cardAccent: 'text-[#DC2626]',
-    badgeGrad: 'from-[#FF4E50] to-[#DC2626]',
+    badgeGrad: 'cr-badge-youtube',
     ringColor: 'ring-[#DC2626]/40',
   },
   {
@@ -63,7 +63,7 @@ const PLATFORMS: PlatformMeta[] = [
     tagline: 'Sign in and choose any Page from your list',
     icon: Facebook,
     cardAccent: 'text-[#1877F2]',
-    badgeGrad: 'from-[#3B82F6] to-[#1D4ED8]',
+    badgeGrad: 'cr-badge-facebook',
     ringColor: 'ring-[#1877F2]/40',
   },
   {
@@ -72,7 +72,7 @@ const PLATFORMS: PlatformMeta[] = [
     tagline: 'Auto-fetch and link your Instagram account',
     icon: Instagram,
     cardAccent: 'text-[#E1306C]',
-    badgeGrad: 'from-[#F59E0B] via-[#E1306C] to-[#833AB4]',
+    badgeGrad: 'cr-badge-instagram',
     ringColor: 'ring-[#E1306C]/40',
   },
 ];
@@ -287,7 +287,7 @@ export function ConnectionsView() {
         <div className="flex items-start sm:items-center justify-between gap-4 flex-wrap">
           <div>
             <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#FFC152] to-[#F59418] flex items-center justify-center shadow-[0_6px_14px_rgba(245,148,24,0.3)]">
+              <div className="w-10 h-10 rounded-2xl cr-badge-amber flex items-center justify-center shadow-[0_6px_14px_rgba(245,148,24,0.3)]">
                 <Link2 className="w-5 h-5 text-[#3A1F00]" strokeWidth={2.4} />
               </div>
               <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#1F2937]">
@@ -311,8 +311,8 @@ export function ConnectionsView() {
 
         {/* Android direct app banner */}
         {isAndroid && (
-          <div className="clay-card-sm p-4 rounded-2xl bg-gradient-to-r from-[#EFF6FF] to-[#F5F8FD] border border-[#3B82F6]/20 flex items-start gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#1877F2]/10 flex items-center justify-center shrink-0">
+          <div className="clay-card-sm p-4 rounded-2xl cr-banner-blue flex items-start gap-3">
+            <div className="w-10 h-10 rounded-2xl cr-icon-blue-soft flex items-center justify-center shrink-0">
               <Smartphone className="w-5 h-5 text-[#1877F2]" />
             </div>
             <div className="text-[13px] text-[#1F2937]">
@@ -363,7 +363,7 @@ export function ConnectionsView() {
               >
                 <div className="flex items-center justify-between gap-3">
                   <div
-                    className={`w-12 h-12 rounded-2xl bg-gradient-to-br ${platform.badgeGrad} flex items-center justify-center text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] shrink-0`}
+                    className={`w-12 h-12 rounded-2xl ${platform.badgeGrad} flex items-center justify-center text-white shadow-[0_8px_18px_rgba(15,23,42,0.18)] shrink-0`}
                   >
                     <Icon className="w-6 h-6" strokeWidth={2.2} />
                   </div>
@@ -409,7 +409,7 @@ export function ConnectionsView() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <div
-                className={`w-14 h-14 rounded-2xl bg-gradient-to-br ${activeMeta.badgeGrad} flex items-center justify-center text-white shadow-[0_10px_22px_rgba(15,23,42,0.18)] shrink-0`}
+                className={`w-14 h-14 rounded-2xl ${activeMeta.badgeGrad} flex items-center justify-center text-white shadow-[0_10px_22px_rgba(15,23,42,0.18)] shrink-0`}
               >
                 <ActiveIcon className="w-7 h-7" strokeWidth={2.2} />
               </div>

@@ -41,32 +41,20 @@ service cloud.firestore {
       return c is string && c in ['W', 'Y', 'G', 'B', 'R', 'O'];
     }
 
-    function isValidSideColors(sc) {
-      return sc is map
-        && sc.keys().hasAll(['U', 'D', 'L', 'R', 'B'])
-        && sc.keys().hasOnly(['U', 'D', 'L', 'R', 'B'])
-        && isValidColorCode(sc.U)
-        && isValidColorCode(sc.D)
-        && isValidColorCode(sc.L)
-        && isValidColorCode(sc.R)
-        && isValidColorCode(sc.B);
-    }
-
     // ---- Validation Blueprints ----
     function isValidCategoryName(cat) {
       return cat is string && cat.size() >= 1 && cat.size() <= 40 && cat.matches('^[a-zA-Z0-9 &\\-]+$');
     }
 
     function isValidPattern(data) {
-      return data.keys().hasAll(['id', 'name', 'category', 'front', 'description', 'order', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'isCustom', 'createdBy', 'updatedAt'])
+      return data.keys().hasAll(['id', 'name', 'category', 'front', 'alg', 'description', 'order', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'region', 'front', 'alg', 'description', 'order', 'isCustom', 'createdBy', 'updatedAt'])
         && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && isValidCategoryName(data.category)
         && (!('region' in data) || (data.region is string && data.region in ['Asia', 'Europe', 'Americas', 'Africa', 'Oceania']))
         && data.front is list && data.front.size() == 9 && isValidColorCode(data.front[0])
-        && (!('alg' in data) || (data.alg is string && data.alg.size() <= 300))
-        && (!('sideColors' in data) || isValidSideColors(data.sideColors))
+        && data.alg is string && data.alg.size() >= 1 && data.alg.size() <= 300
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
         && data.order is number && data.order >= 0 && data.order <= 5000
         && (!('isCustom' in data) || data.isCustom is bool)
@@ -195,7 +183,7 @@ service cloud.firestore {
       allow create: if isAdmin() && isValidId(patternId) && isValidPattern(incoming()) && incoming().id == patternId;
       allow update: if isAdmin() && isValidId(patternId) && isValidPattern(incoming())
         && incoming().id == existing().id
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'region', 'front', 'alg', 'sideColors', 'description', 'order', 'isCustom', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'region', 'front', 'alg', 'description', 'order', 'isCustom', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(patternId);
     }
 

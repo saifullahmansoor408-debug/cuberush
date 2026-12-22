@@ -441,7 +441,7 @@ export function PatternCreatorPanel({
 
             <div className="clay-inset w-full h-2 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-200"
+                className="h-full rounded-full cr-fill-amber transition-all duration-200"
                 style={{ width: `${progressPct}%` }}
               />
             </div>

@@ -183,7 +183,7 @@ export function AlgorithmsView({
                         className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[12.5px] font-bold rounded-xl transition-all cursor-pointer ${
                           isSelected
                             ? 'clay-card-active text-[#B45A00]'
-                            : 'text-[#334155] hover:bg-white/60 hover:text-[#1F2937]'
+                            : 'text-[#334155] cr-row-hover hover:text-[#1F2937]'
                         }`}
                       >
                         <span className="truncate flex items-center gap-2">
@@ -197,8 +197,8 @@ export function AlgorithmsView({
                         <span
                           className={`font-mono text-[11px] px-1.5 py-0.5 rounded-md tabular-nums ${
                             isSelected
-                              ? 'bg-[#FFE0A3]/70 text-[#9A4A00]'
-                              : 'bg-[#E1E8F3]/80 text-[#64748B]'
+                              ? 'cr-count-active'
+                              : 'cr-count-idle'
                           }`}
                         >
                           {count}
@@ -330,7 +330,7 @@ export function AlgorithmsView({
       {selected && (
         <>
           <div
-            className="lg:hidden fixed inset-0 bg-[#1E293B]/35 z-40"
+            className="lg:hidden fixed inset-0 cr-drawer-backdrop z-40"
             onClick={() => setSelected(null)}
           />
           <aside className="clay-panel fixed inset-y-0 right-0 z-50 lg:static lg:z-auto w-[90vw] max-w-[395px] shrink-0 h-full overflow-y-auto border-l border-white/75 p-5 sm:p-6 flex flex-col gap-4 shadow-2xl lg:shadow-none">

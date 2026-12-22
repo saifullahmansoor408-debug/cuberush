@@ -5,7 +5,16 @@ import {
   GoogleAuthProvider,
   setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  persistentSingleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const ADMIN_EMAIL = 'cuberushadmin2027@gmail.com';
@@ -19,10 +28,40 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
 
-export const CATALOG_VERSION = 1;
+export const CATALOG_VERSION = 3;
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function createCachedFirestore(): Firestore {
+  const dbId = firebaseConfig.firestoreDatabaseId;
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      dbId
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentSingleTabManager({}),
+          }),
+        },
+        dbId
+      );
+    } catch {
+      return getFirestore(app, dbId);
+    }
+  }
+}
+
+export const db = createCachedFirestore();
 export const auth = getAuth(app);
 void setPersistence(auth, browserLocalPersistence).catch(() => {
   // Fallback cleanly when browser storage is restricted
@@ -80,13 +119,25 @@ function buildErrorInfo(
   };
 }
 
+export function isOfflineError(error: unknown): boolean {
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    msg.includes('client is offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('network') ||
+    msg.includes('failed to get document because the client is offline')
+  );
+}
+
 export function logFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null
 ): FirestoreErrorInfo {
   const errInfo = buildErrorInfo(error, operationType, path);
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (!isOfflineError(error)) {
+    console.error('Firestore Error: ', JSON.stringify(errInfo));
+  }
   return errInfo;
 }
 
@@ -105,16 +156,16 @@ export function isQuotaError(error: unknown): boolean {
 }
 
 export async function testConnection(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (isOfflineError(error)) {
       return false;
     }
     return true;
   }
 }
-
-void testConnection();

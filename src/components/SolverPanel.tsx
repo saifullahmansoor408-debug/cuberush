@@ -355,7 +355,7 @@ export function SolverPanel({
             {/* Progress bar */}
             <div className="clay-inset h-2.5 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-150"
+                className="h-full rounded-full cr-fill-amber transition-all duration-150"
                 style={{
                   width: `${
                     ((activeMoveIdx !== null ? activeMoveIdx + 0.5 : currentMoveIdx) /
@@ -378,7 +378,7 @@ export function SolverPanel({
                     ref={isActive ? activeChipRef : null}
                     className={`px-2.5 py-1 rounded-lg font-bold transition-all duration-150 ${
                       isActive
-                        ? 'bg-gradient-to-b from-[#FFC152] to-[#F59418] text-[#3A1F00] shadow-md ring-2 ring-[#F59418]/50 scale-110 z-10'
+                        ? 'cr-chip-active ring-2 ring-[#F59418]/50 scale-110 z-10'
                         : isDone
                         ? 'text-[#94A3B8] line-through'
                         : isNext

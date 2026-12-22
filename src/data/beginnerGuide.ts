@@ -21,7 +21,7 @@ export const BEGINNER_GUIDE_STEPS: GuideStep[] = [
     setupAlg: '',
     demoAlg: "R U R' U'",
     tips: [
-      'Hold Yellow on Top (U), White on Bottom (D), Green in Front (F), and Red on the Right (R).',
+      'Hold White on Top (U), Yellow on Bottom (D), Red in Front (F), and Blue on the Left (L).',
       "Clockwise on R turns the right side upward; R' pulls it downward.",
       'Practice the 4-move Sexy Move (R U R\' U\') — repeating it 6 times always returns to solved.',
     ],

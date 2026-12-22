@@ -3,6 +3,9 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
+  getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -12,18 +15,24 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type Query,
+  type QuerySnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { AlgCase, SolveRecord } from '../cube/types';
+import { parseAlgorithm } from '../cube/notation';
 import { BEGINNER_GUIDE_STEPS, type GuideStep } from '../data/beginnerGuide';
 import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTricks';
 import { OLL_CASES } from '../data/ollCases';
 import { CUBE_PATTERNS, type CubePattern } from '../data/patterns';
 import { PLL_CASES } from '../data/pllCases';
 import {
+  auth,
   CATALOG_VERSION,
   db,
   handleFirestoreError,
+  isOfflineError,
   logFirestoreError,
   OperationType,
 } from './firebase';
@@ -93,15 +102,93 @@ export interface CatalogMeta {
   fingerTrickCount: number;
   guideStepCount: number;
   updatedBy: string;
+  updatedAtMs?: number;
 }
 
 export interface CatalogSnapshot {
   patterns?: CubePattern[];
+  hasLegacyDbPatterns?: boolean;
   categories?: PatternCategoryDoc[];
   algorithms?: AlgCase[];
   fingerTricks?: FingerTrickLesson[];
   guideSteps?: GuideStep[];
   meta?: CatalogMeta | null;
+}
+
+export interface LocalCatalogCache {
+  catalogVersion: number;
+  meta: CatalogMeta | null;
+  patterns: CubePattern[];
+  categories: PatternCategoryDoc[];
+  algorithms: AlgCase[];
+  fingerTricks: FingerTrickLesson[];
+  guideSteps: GuideStep[];
+  cachedAtMs: number;
+}
+
+const CATALOG_CACHE_KEY = 'cuberush_catalog_cache_v1';
+
+export function loadLocalCatalogCache(): LocalCatalogCache {
+  const defaultAlgs: AlgCase[] = [...OLL_CASES, ...PLL_CASES];
+  const fallback: LocalCatalogCache = {
+    catalogVersion: CATALOG_VERSION,
+    meta: null,
+    patterns: CUBE_PATTERNS,
+    categories: [],
+    algorithms: defaultAlgs,
+    fingerTricks: FINGER_TRICK_LESSONS,
+    guideSteps: BEGINNER_GUIDE_STEPS,
+    cachedAtMs: 0,
+  };
+
+  try {
+    const raw = window.localStorage.getItem(CATALOG_CACHE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<LocalCatalogCache>;
+    const rawPatterns = Array.isArray(parsed.patterns) ? parsed.patterns : [];
+    const customPatterns = rawPatterns.filter(
+      (p): p is CubePattern =>
+        Boolean(p && p.isCustom && typeof p.alg === 'string' && parseAlgorithm(p.alg).length > 0)
+    );
+
+    const sameVersion = parsed.catalogVersion === CATALOG_VERSION;
+    const validPatterns = sameVersion
+      ? rawPatterns.filter(
+          (p): p is CubePattern =>
+            Boolean(p && typeof p.alg === 'string' && parseAlgorithm(p.alg).length > 0)
+        )
+      : [...CUBE_PATTERNS, ...customPatterns];
+
+    return {
+      catalogVersion: CATALOG_VERSION,
+      meta: sameVersion ? (parsed.meta ?? null) : null,
+      patterns: validPatterns.length > 0 ? validPatterns : [...CUBE_PATTERNS, ...customPatterns],
+      categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+      algorithms:
+        Array.isArray(parsed.algorithms) && parsed.algorithms.length > 0
+          ? parsed.algorithms
+          : defaultAlgs,
+      fingerTricks:
+        Array.isArray(parsed.fingerTricks) && parsed.fingerTricks.length > 0
+          ? parsed.fingerTricks
+          : FINGER_TRICK_LESSONS,
+      guideSteps:
+        Array.isArray(parsed.guideSteps) && parsed.guideSteps.length > 0
+          ? parsed.guideSteps
+          : BEGINNER_GUIDE_STEPS,
+      cachedAtMs: Number(parsed.cachedAtMs ?? 0),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveLocalCatalogCache(cache: LocalCatalogCache): void {
+  try {
+    window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore quota errors in restricted storage environments
+  }
 }
 
 export interface UserProgressDoc {
@@ -154,8 +241,7 @@ export async function uploadCatalogToFirestore(
         category: p.category,
         region: p.region,
         front: p.front.slice(0, 9),
-        alg: p.alg ? p.alg.slice(0, 300) : undefined,
-        sideColors: p.sideColors,
+        alg: p.alg.slice(0, 300),
         description: p.description.slice(0, 400),
         order: idx,
         updatedAt: serverTimestamp(),
@@ -274,66 +360,156 @@ export async function uploadCatalogToFirestore(
   return meta;
 }
 
+function parseCatalogMeta(raw: Record<string, unknown>): CatalogMeta {
+  let updatedAtMs: number | undefined;
+  const rawTs = raw.updatedAt as { toMillis?: () => number; seconds?: number } | undefined;
+  if (rawTs && typeof rawTs.toMillis === 'function') {
+    updatedAtMs = rawTs.toMillis();
+  } else if (rawTs && typeof rawTs.seconds === 'number') {
+    updatedAtMs = rawTs.seconds * 1000;
+  }
+  return {
+    version: Number(raw.version ?? 1),
+    patternCount: Number(raw.patternCount ?? 0),
+    algorithmCount: Number(raw.algorithmCount ?? 0),
+    fingerTrickCount: Number(raw.fingerTrickCount ?? 0),
+    guideStepCount: Number(raw.guideStepCount ?? 0),
+    updatedBy: String(raw.updatedBy ?? ''),
+    ...(updatedAtMs ? { updatedAtMs } : {}),
+  };
+}
+
+async function fetchDocsPreferServer(
+  q: Query<DocumentData>
+): Promise<QuerySnapshot<DocumentData>> {
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
+    try {
+      return await getDocsFromServer(q);
+    } catch {
+      // Fall through to IndexedDB persistentLocalCache
+    }
+  }
+  return await getDocs(q);
+}
+
 /**
- * Attaches live realtime onSnapshot listeners to all public catalog collections.
- * Only emits updates when documents exist in Firestore, so bundled local data renders
- * instantly on boot with zero blank loading flicker.
+ * Watches only the tiny `catalog_meta/status` doc in realtime (~1 read) instead of
+ * downloading all ~160 catalog docs on every launch. Whenever remote metadata changes
+ * (e.g. admin adds/deletes a pattern or pushes a catalog update), only the changed
+ * collections are silently downloaded in the background and saved to local cache.
  */
 export function subscribeCatalog(
   onUpdate: (patch: CatalogSnapshot) => void,
   onStatus?: (connected: boolean, error?: string | null) => void
 ): () => void {
   const unsubs: Unsubscribe[] = [];
+  let disposed = false;
+  let syncingDelta = false;
+  let cached = loadLocalCatalogCache();
+  let lastSyncedKey = cached.meta
+    ? `${cached.meta.version}:${cached.meta.patternCount}:${cached.meta.algorithmCount}:${cached.meta.fingerTrickCount}:${cached.meta.guideStepCount}:${cached.meta.updatedAtMs ?? 0}`
+    : '';
 
-  try {
-    const patternsQ = query(
-      collection(db, 'patterns'),
-      where('order', '>=', 0),
-      orderBy('order', 'asc'),
-      limit(500)
-    );
-    unsubs.push(
-      onSnapshot(
-        patternsQ,
-        (snap) => {
-          onStatus?.(true, null);
-          if (snap.empty) return;
-          const items: CubePattern[] = snap.docs.map((d) => {
-            const raw = d.data();
-            return {
-              id: String(raw.id ?? d.id),
+  const builtinIds = new Set(CUBE_PATTERNS.map((p) => safeId(p.id)));
+
+  const runBackgroundDeltaDownload = async (remoteMeta: CatalogMeta | null) => {
+    if (disposed || syncingDelta) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const remoteKey = remoteMeta
+      ? `${remoteMeta.version}:${remoteMeta.patternCount}:${remoteMeta.algorithmCount}:${remoteMeta.fingerTrickCount}:${remoteMeta.guideStepCount}:${remoteMeta.updatedAtMs ?? 0}`
+      : 'no-meta';
+
+    // Already completely up-to-date on this device — zero extra reads!
+    if (
+      remoteMeta &&
+      cached.catalogVersion === CATALOG_VERSION &&
+      remoteMeta.version >= CATALOG_VERSION &&
+      remoteKey === lastSyncedKey &&
+      cached.patterns.length > 0
+    ) {
+      return;
+    }
+
+    syncingDelta = true;
+    try {
+      const nextCache: LocalCatalogCache = { ...cached };
+      const patch: CatalogSnapshot = { meta: remoteMeta };
+
+      const needPatterns =
+        !remoteMeta ||
+        !cached.meta ||
+        cached.meta.version !== remoteMeta.version ||
+        cached.meta.patternCount !== remoteMeta.patternCount ||
+        cached.meta.updatedAtMs !== remoteMeta.updatedAtMs ||
+        cached.patterns.length === 0;
+
+      if (needPatterns) {
+        const patternsQ = query(
+          collection(db, 'patterns'),
+          where('order', '>=', 0),
+          orderBy('order', 'asc'),
+          limit(500)
+        );
+        const snap = await fetchDocsPreferServer(patternsQ);
+        if (!disposed && !snap.empty) {
+          let legacyCount = 0;
+          const seenBuiltinIds = new Set<string>();
+          const items: CubePattern[] = [];
+
+          for (const d of snap.docs) {
+            const raw = d.data() as Record<string, unknown>;
+            const id = String(raw.id ?? d.id);
+            const alg = typeof raw.alg === 'string' ? raw.alg.trim() : '';
+            const hasValidAlg = alg.length > 0 && parseAlgorithm(alg).length > 0;
+            const isCustom = Boolean(raw.isCustom);
+
+            if (!hasValidAlg) {
+              legacyCount++;
+              continue;
+            }
+            if (!isCustom && !builtinIds.has(id)) {
+              legacyCount++;
+              continue;
+            }
+            if (!isCustom && builtinIds.has(id)) {
+              seenBuiltinIds.add(id);
+            }
+
+            items.push({
+              id,
               name: String(raw.name ?? ''),
               category: String(raw.category ?? 'Classic'),
-              ...(raw.region ? { region: raw.region } : {}),
-              front: Array.isArray(raw.front) ? raw.front : [],
-              ...(raw.alg ? { alg: String(raw.alg) } : {}),
-              ...(raw.sideColors ? { sideColors: raw.sideColors } : {}),
+              ...(raw.region ? { region: raw.region as CubePattern['region'] } : {}),
+              front: Array.isArray(raw.front) ? (raw.front as CubePattern['front']) : [],
+              alg,
               description: String(raw.description ?? ''),
-              ...(raw.isCustom ? { isCustom: true } : {}),
+              ...(isCustom ? { isCustom: true } : {}),
               ...(typeof raw.order === 'number' ? { order: raw.order } : {}),
-            };
-          });
-          onUpdate({ patterns: items });
-        },
-        (error) => {
-          const info = logFirestoreError(error, OperationType.LIST, 'patterns');
-          onStatus?.(false, info.error);
-        }
-      )
-    );
+            });
+          }
 
-    const categoriesQ = query(
-      collection(db, 'pattern_categories'),
-      where('order', '>=', 0),
-      orderBy('order', 'asc'),
-      limit(100)
-    );
-    unsubs.push(
-      onSnapshot(
-        categoriesQ,
-        (snap) => {
-          const items: PatternCategoryDoc[] = snap.docs.map((d) => {
-            const raw = d.data();
+          const missingBuiltin = seenBuiltinIds.size < builtinIds.size;
+          patch.patterns = items;
+          patch.hasLegacyDbPatterns = legacyCount > 0 || missingBuiltin;
+          if (!patch.hasLegacyDbPatterns && items.length > 0) {
+            nextCache.patterns = items;
+          } else {
+            const customOnly = items.filter((p) => p.isCustom);
+            nextCache.patterns = [...CUBE_PATTERNS, ...customOnly];
+          }
+        }
+
+        const categoriesQ = query(
+          collection(db, 'pattern_categories'),
+          where('order', '>=', 0),
+          orderBy('order', 'asc'),
+          limit(100)
+        );
+        const catSnap = await fetchDocsPreferServer(categoriesQ);
+        if (!disposed) {
+          const catItems: PatternCategoryDoc[] = catSnap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
             return {
               id: String(raw.id ?? d.id),
               name: String(raw.name ?? ''),
@@ -341,98 +517,98 @@ export function subscribeCatalog(
               createdBy: String(raw.createdBy ?? ''),
             };
           });
-          onUpdate({ categories: items });
-        },
-        (error) => {
-          logFirestoreError(error, OperationType.LIST, 'pattern_categories');
+          patch.categories = catItems;
+          nextCache.categories = catItems;
         }
-      )
-    );
+      }
 
-    const algsQ = query(
-      collection(db, 'algorithms'),
-      where('order', '>=', 0),
-      orderBy('order', 'asc'),
-      limit(150)
-    );
-    unsubs.push(
-      onSnapshot(
-        algsQ,
-        (snap) => {
-          if (snap.empty) return;
-          const items: AlgCase[] = snap.docs.map((d) => {
-            const raw = d.data();
+      const needAlgs =
+        remoteMeta &&
+        (!cached.meta ||
+          cached.meta.algorithmCount !== remoteMeta.algorithmCount ||
+          cached.meta.version !== remoteMeta.version);
+      if (needAlgs) {
+        const algsQ = query(
+          collection(db, 'algorithms'),
+          where('order', '>=', 0),
+          orderBy('order', 'asc'),
+          limit(150)
+        );
+        const algSnap = await fetchDocsPreferServer(algsQ);
+        if (!disposed && !algSnap.empty) {
+          const algItems: AlgCase[] = algSnap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
             return {
               id: String(raw.id ?? d.id),
-              group: raw.group,
+              group: raw.group as AlgCase['group'],
               category: String(raw.category ?? ''),
               name: String(raw.name ?? ''),
               alg: String(raw.alg ?? ''),
-              ...(Array.isArray(raw.altAlgs) ? { altAlgs: raw.altAlgs } : {}),
+              ...(Array.isArray(raw.altAlgs) ? { altAlgs: raw.altAlgs as string[] } : {}),
               description: String(raw.description ?? ''),
               recognition: String(raw.recognition ?? ''),
               fingerTrickTip: String(raw.fingerTrickTip ?? ''),
-              difficulty: raw.difficulty,
+              difficulty: raw.difficulty as AlgCase['difficulty'],
               probability: String(raw.probability ?? ''),
-              ...(Array.isArray(raw.topMask) ? { topMask: raw.topMask } : {}),
-              ...(raw.sideMask ? { sideMask: raw.sideMask } : {}),
-              ...(Array.isArray(raw.pllArrows) ? { pllArrows: raw.pllArrows } : {}),
+              ...(Array.isArray(raw.topMask) ? { topMask: raw.topMask as AlgCase['topMask'] } : {}),
+              ...(raw.sideMask ? { sideMask: raw.sideMask as AlgCase['sideMask'] } : {}),
+              ...(Array.isArray(raw.pllArrows) ? { pllArrows: raw.pllArrows as AlgCase['pllArrows'] } : {}),
             };
           });
-          onUpdate({ algorithms: items });
-        },
-        (error) => {
-          logFirestoreError(error, OperationType.LIST, 'algorithms');
+          patch.algorithms = algItems;
+          nextCache.algorithms = algItems;
         }
-      )
-    );
+      }
 
-    const tricksQ = query(
-      collection(db, 'finger_tricks'),
-      where('order', '>=', 0),
-      orderBy('order', 'asc'),
-      limit(50)
-    );
-    unsubs.push(
-      onSnapshot(
-        tricksQ,
-        (snap) => {
-          if (snap.empty) return;
-          const items: FingerTrickLesson[] = snap.docs.map((d) => {
-            const raw = d.data();
+      const needTricks =
+        remoteMeta &&
+        (!cached.meta ||
+          cached.meta.fingerTrickCount !== remoteMeta.fingerTrickCount ||
+          cached.meta.version !== remoteMeta.version);
+      if (needTricks) {
+        const tricksQ = query(
+          collection(db, 'finger_tricks'),
+          where('order', '>=', 0),
+          orderBy('order', 'asc'),
+          limit(50)
+        );
+        const trickSnap = await fetchDocsPreferServer(tricksQ);
+        if (!disposed && !trickSnap.empty) {
+          const trickItems: FingerTrickLesson[] = trickSnap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
             return {
               id: String(raw.id ?? d.id),
               title: String(raw.title ?? ''),
-              category: raw.category,
+              category: raw.category as FingerTrickLesson['category'],
               notation: String(raw.notation ?? ''),
-              difficulty: raw.difficulty,
+              difficulty: raw.difficulty as FingerTrickLesson['difficulty'],
               summary: String(raw.summary ?? ''),
               whyItMatters: String(raw.whyItMatters ?? ''),
               gripNote: String(raw.gripNote ?? ''),
-              steps: Array.isArray(raw.steps) ? raw.steps : [],
+              steps: Array.isArray(raw.steps) ? (raw.steps as FingerTrickLesson['steps']) : [],
             };
           });
-          onUpdate({ fingerTricks: items });
-        },
-        (error) => {
-          logFirestoreError(error, OperationType.LIST, 'finger_tricks');
+          patch.fingerTricks = trickItems;
+          nextCache.fingerTricks = trickItems;
         }
-      )
-    );
+      }
 
-    const guideQ = query(
-      collection(db, 'guide_steps'),
-      where('step', '>=', 1),
-      orderBy('step', 'asc'),
-      limit(30)
-    );
-    unsubs.push(
-      onSnapshot(
-        guideQ,
-        (snap) => {
-          if (snap.empty) return;
-          const items: GuideStep[] = snap.docs.map((d) => {
-            const raw = d.data();
+      const needGuide =
+        remoteMeta &&
+        (!cached.meta ||
+          cached.meta.guideStepCount !== remoteMeta.guideStepCount ||
+          cached.meta.version !== remoteMeta.version);
+      if (needGuide) {
+        const guideQ = query(
+          collection(db, 'guide_steps'),
+          where('step', '>=', 1),
+          orderBy('step', 'asc'),
+          limit(30)
+        );
+        const guideSnap = await fetchDocsPreferServer(guideQ);
+        if (!disposed && !guideSnap.empty) {
+          const guideItems: GuideStep[] = guideSnap.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
             return {
               step: Number(raw.step ?? 1),
               title: String(raw.title ?? ''),
@@ -441,51 +617,120 @@ export function subscribeCatalog(
               summary: String(raw.summary ?? ''),
               setupAlg: String(raw.setupAlg ?? ''),
               demoAlg: String(raw.demoAlg ?? ''),
-              tips: Array.isArray(raw.tips) ? raw.tips : [],
-              ...(raw.keyAlgorithm ? { keyAlgorithm: raw.keyAlgorithm } : {}),
+              tips: Array.isArray(raw.tips) ? (raw.tips as string[]) : [],
+              ...(raw.keyAlgorithm
+                ? { keyAlgorithm: raw.keyAlgorithm as GuideStep['keyAlgorithm'] }
+                : {}),
             };
           });
-          onUpdate({ guideSteps: items });
-        },
-        (error) => {
-          logFirestoreError(error, OperationType.LIST, 'guide_steps');
+          patch.guideSteps = guideItems;
+          nextCache.guideSteps = guideItems;
         }
-      )
-    );
+      }
 
+      if (!disposed) {
+        nextCache.catalogVersion = CATALOG_VERSION;
+        nextCache.meta = remoteMeta;
+        nextCache.cachedAtMs = Date.now();
+        cached = nextCache;
+        lastSyncedKey = remoteKey;
+        saveLocalCatalogCache(nextCache);
+        onUpdate(patch);
+        onStatus?.(true, null);
+      }
+    } catch (error) {
+      if (!isOfflineError(error)) {
+        const info = logFirestoreError(error, OperationType.LIST, 'catalog');
+        onStatus?.(false, info.error);
+      } else {
+        onStatus?.(false, null);
+      }
+    } finally {
+      syncingDelta = false;
+    }
+  };
+
+  try {
     unsubs.push(
       onSnapshot(
         doc(db, 'catalog_meta', 'status'),
         (snap) => {
+          onStatus?.(true, null);
           if (!snap.exists()) {
             onUpdate({ meta: null });
+            void runBackgroundDeltaDownload(null);
             return;
           }
-          const raw = snap.data();
-          onUpdate({
-            meta: {
-              version: Number(raw.version ?? 1),
-              patternCount: Number(raw.patternCount ?? 0),
-              algorithmCount: Number(raw.algorithmCount ?? 0),
-              fingerTrickCount: Number(raw.fingerTrickCount ?? 0),
-              guideStepCount: Number(raw.guideStepCount ?? 0),
-              updatedBy: String(raw.updatedBy ?? ''),
-            },
-          });
+          const remoteMeta = parseCatalogMeta(snap.data() as Record<string, unknown>);
+          onUpdate({ meta: remoteMeta });
+          // Defer delta download slightly so initial UI & 3D animation frame stay 60fps
+          window.setTimeout(() => {
+            void runBackgroundDeltaDownload(remoteMeta);
+          }, 250);
         },
         (error) => {
-          logFirestoreError(error, OperationType.GET, 'catalog_meta/status');
+          if (isOfflineError(error)) {
+            onStatus?.(false, null);
+            return;
+          }
+          const info = logFirestoreError(error, OperationType.GET, 'catalog_meta/status');
+          onStatus?.(false, info.error);
         }
       )
     );
+
+    // When device regains internet connectivity, check metadata in background silently
+    const handleOnline = () => {
+      if (disposed) return;
+      void getDocFromServer(doc(db, 'catalog_meta', 'status'))
+        .then((snap) => {
+          if (disposed || !snap.exists()) return;
+          const remoteMeta = parseCatalogMeta(snap.data() as Record<string, unknown>);
+          onUpdate({ meta: remoteMeta });
+          void runBackgroundDeltaDownload(remoteMeta);
+        })
+        .catch(() => {
+          // Stay offline silently
+        });
+    };
+    window.addEventListener('online', handleOnline);
+    unsubs.push(() => window.removeEventListener('online', handleOnline));
   } catch (error) {
-    const info = logFirestoreError(error, OperationType.LIST, 'catalog');
-    onStatus?.(false, info.error);
+    if (!isOfflineError(error)) {
+      const info = logFirestoreError(error, OperationType.LIST, 'catalog');
+      onStatus?.(false, info.error);
+    } else {
+      onStatus?.(false, null);
+    }
   }
 
   return () => {
+    disposed = true;
     for (const u of unsubs) u();
   };
+}
+
+async function bumpCatalogMetaPatternCount(delta: number, adminUid?: string): Promise<void> {
+  const uid = adminUid ?? auth.currentUser?.uid;
+  if (!uid) return;
+  try {
+    const totals = getLocalCatalogTotals();
+    const metaRef = doc(db, 'catalog_meta', 'status');
+    const snap = await getDoc(metaRef);
+    const prev = snap.exists() ? snap.data() : null;
+    const prevCount = Number(prev?.patternCount ?? totals.patterns);
+    await setDoc(metaRef, {
+      version: Math.max(CATALOG_VERSION, Number(prev?.version ?? CATALOG_VERSION)),
+      patternCount: Math.max(0, prevCount + delta),
+      algorithmCount: Number(prev?.algorithmCount ?? totals.algorithms),
+      fingerTrickCount: Number(prev?.fingerTrickCount ?? totals.fingerTricks),
+      guideStepCount: Number(prev?.guideStepCount ?? totals.guideSteps),
+      updatedBy: uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: next admin sync reconciles exact count
+  }
 }
 
 export interface SaveCustomPatternInput {
@@ -514,6 +759,9 @@ export async function saveCustomPatternToFirestore(
   const description = input.description.trim().slice(0, 400);
 
   if (!name) throw new Error('Pattern name is required.');
+  if (!alg || parseAlgorithm(alg).length === 0) {
+    throw new Error('A valid algorithm is required for every pattern.');
+  }
   if (!isValidCategoryName(category)) {
     throw new Error('Category must be 1–40 characters (letters, numbers, spaces, &, or -).');
   }
@@ -551,7 +799,7 @@ export async function saveCustomPatternToFirestore(
     category,
     region: category === 'Flags' ? input.region : undefined,
     front: input.front.slice(0, 9),
-    alg: alg || undefined,
+    alg,
     description,
     order,
     isCustom: true,
@@ -567,18 +815,33 @@ export async function saveCustomPatternToFirestore(
     handleFirestoreError(error, OperationType.WRITE, `patterns/${patternId}`);
   }
 
+  const pattern: CubePattern = {
+    id: patternId,
+    name,
+    category,
+    ...(category === 'Flags' && input.region ? { region: input.region } : {}),
+    front: input.front.slice(0, 9),
+    alg,
+    description,
+    isCustom: true,
+    order,
+  };
+
+  void bumpCatalogMetaPatternCount(1, input.adminUid);
+
+  // Immediately reflect addition in local cache too
+  const curCache = loadLocalCatalogCache();
+  saveLocalCatalogCache({
+    ...curCache,
+    patterns: [...curCache.patterns.filter((p) => p.id !== pattern.id), pattern],
+    categories: createdCategory
+      ? [...curCache.categories.filter((c) => c.id !== createdCategory.id), createdCategory]
+      : curCache.categories,
+    cachedAtMs: Date.now(),
+  });
+
   return {
-    pattern: {
-      id: patternId,
-      name,
-      category,
-      ...(category === 'Flags' && input.region ? { region: input.region } : {}),
-      front: input.front.slice(0, 9),
-      ...(alg ? { alg } : {}),
-      description,
-      isCustom: true,
-      order,
-    },
+    pattern,
     createdCategory,
   };
 }
@@ -590,6 +853,129 @@ export async function deletePatternFromFirestore(patternId: string): Promise<voi
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `patterns/${id}`);
   }
+  void bumpCatalogMetaPatternCount(-1);
+  const curCache = loadLocalCatalogCache();
+  saveLocalCatalogCache({
+    ...curCache,
+    patterns: curCache.patterns.filter((p) => p.id !== id),
+    cachedAtMs: Date.now(),
+  });
+}
+
+/**
+ * Permanently deletes all legacy non-algorithm ("Animate Drop") pattern documents
+ * and obsolete built-in entries from Firestore, and syncs all 66 updated
+ * White-Top / Red-Front / Blue-Left patterns plus catalog_meta/status.
+ */
+export async function purgeAndSyncPatternsInFirestore(adminUid: string): Promise<number> {
+  const builtinIds = new Set(CUBE_PATTERNS.map((p) => safeId(p.id)));
+  const CHUNK = 350;
+  let deletedCount = 0;
+
+  let existingSnap;
+  try {
+    existingSnap = await getDocs(
+      query(collection(db, 'patterns'), where('order', '>=', 0), limit(500))
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'patterns');
+  }
+
+  const deleteIds: string[] = [];
+  let survivingCustomCount = 0;
+  for (const d of existingSnap.docs) {
+    const raw = d.data();
+    const id = String(raw.id ?? d.id);
+    const alg = typeof raw.alg === 'string' ? raw.alg.trim() : '';
+    const hasValidAlg = alg.length > 0 && parseAlgorithm(alg).length > 0;
+    const isCustom = Boolean(raw.isCustom);
+
+    if (!hasValidAlg || (!isCustom && !builtinIds.has(id))) {
+      deleteIds.push(d.id);
+    } else if (isCustom) {
+      survivingCustomCount++;
+    }
+  }
+
+  for (let i = 0; i < deleteIds.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const id of deleteIds.slice(i, i + CHUNK)) {
+      batch.delete(doc(db, 'patterns', id));
+    }
+    try {
+      await batch.commit();
+      deletedCount += Math.min(CHUNK, deleteIds.length - i);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'patterns');
+    }
+  }
+
+  // Clean up any legacy Letters / Icons / built-in category docs
+  try {
+    const catSnap = await getDocs(
+      query(collection(db, 'pattern_categories'), where('order', '>=', 0), limit(100))
+    );
+    const obsoleteCatNames = new Set(['all', 'classic', 'geometric', 'snakes', 'flags', 'letters', 'icons']);
+    const catDeletes = catSnap.docs.filter((d) =>
+      obsoleteCatNames.has(String(d.data().name ?? '').trim().toLowerCase())
+    );
+    if (catDeletes.length > 0) {
+      const catBatch = writeBatch(db);
+      for (const cd of catDeletes) {
+        catBatch.delete(doc(db, 'pattern_categories', cd.id));
+      }
+      await catBatch.commit();
+    }
+  } catch (error) {
+    logFirestoreError(error, OperationType.DELETE, 'pattern_categories');
+  }
+
+  // Sync all 66 updated White-Top / Red-Front patterns
+  for (let i = 0; i < CUBE_PATTERNS.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (let j = i; j < Math.min(i + CHUNK, CUBE_PATTERNS.length); j++) {
+      const p = CUBE_PATTERNS[j];
+      const id = safeId(p.id);
+      batch.set(
+        doc(db, 'patterns', id),
+        stripUndefined({
+          id,
+          name: p.name.slice(0, 100),
+          category: p.category,
+          region: p.region,
+          front: p.front.slice(0, 9),
+          alg: p.alg.slice(0, 300),
+          description: p.description.slice(0, 400),
+          order: j,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'patterns');
+    }
+  }
+
+  const totals = getLocalCatalogTotals();
+  try {
+    const metaSnap = await getDoc(doc(db, 'catalog_meta', 'status'));
+    const existing = metaSnap.exists() ? metaSnap.data() : null;
+    await setDoc(doc(db, 'catalog_meta', 'status'), {
+      version: CATALOG_VERSION,
+      patternCount: CUBE_PATTERNS.length + survivingCustomCount,
+      algorithmCount: Number(existing?.algorithmCount ?? totals.algorithms),
+      fingerTrickCount: Number(existing?.fingerTrickCount ?? totals.fingerTricks),
+      guideStepCount: Number(existing?.guideStepCount ?? totals.guideSteps),
+      updatedBy: adminUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'catalog_meta/status');
+  }
+
+  return deletedCount;
 }
 
 /**
@@ -716,6 +1102,7 @@ export function subscribeUserCloud(
         });
       },
       (error) => {
+        if (isOfflineError(error)) return;
         const info = logFirestoreError(error, OperationType.GET, `users/${uid}`);
         callbacks.onError?.(info.error);
       }
@@ -749,6 +1136,7 @@ export function subscribeUserCloud(
         callbacks.onSolves(list);
       },
       (error) => {
+        if (isOfflineError(error)) return;
         const info = logFirestoreError(error, OperationType.LIST, `users/${uid}/solves`);
         callbacks.onError?.(info.error);
       }

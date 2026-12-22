@@ -167,6 +167,77 @@ const METADATA_SCHEMA = {
   required: ['youtube', 'facebook', 'instagram'],
 };
 
+interface DailyResearchSource {
+  title: string;
+  url: string;
+}
+
+interface DailyVideoIdeaItem {
+  id: string;
+  category: string;
+  title: string;
+  hook: string;
+  researchAngle: string;
+  prompt: string;
+  suggestedPatternName: string;
+  aspectHint: '9:16' | '16:9';
+  durationLabel: string;
+  accentColor: string;
+}
+
+interface DailyIdeasResponsePayload {
+  dateKey: string;
+  generatedAt: string;
+  researchSummary: string;
+  provider: 'gemini' | 'groq';
+  fallbackUsed: boolean;
+  groundedWithSearch: boolean;
+  sources: DailyResearchSource[];
+  ideas: DailyVideoIdeaItem[];
+}
+
+const DAILY_IDEAS_SCHEMA = {
+  type: 'object',
+  properties: {
+    researchSummary: { type: 'string' },
+    ideas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string' },
+          title: { type: 'string' },
+          hook: { type: 'string' },
+          researchAngle: { type: 'string' },
+          prompt: { type: 'string' },
+          suggestedPatternName: { type: 'string' },
+          aspectHint: { type: 'string', enum: ['9:16', '16:9'] },
+          durationLabel: { type: 'string' },
+          accentColor: { type: 'string' },
+        },
+        required: [
+          'category',
+          'title',
+          'hook',
+          'researchAngle',
+          'prompt',
+          'suggestedPatternName',
+          'aspectHint',
+          'durationLabel',
+          'accentColor',
+        ],
+      },
+    },
+  },
+  required: ['researchSummary', 'ideas'],
+};
+
+const dailyIdeasGlobal = globalThis as typeof globalThis & {
+  __cuberushDailyVideoIdeas?: Map<string, DailyIdeasResponsePayload>;
+};
+const dailyIdeasCache = (dailyIdeasGlobal.__cuberushDailyVideoIdeas ??= new Map());
+
+
 async function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -329,6 +400,23 @@ function normalizeMetadata(raw: Record<string, unknown>, fallbackTitle: string, 
   };
 }
 
+function getGeminiApiKey(): string {
+  return (process.env['GEMINI_API_KEY'] || '').trim();
+}
+
+function getGroqApiKey(): string {
+  return (process.env['GROQ_API_KEY'] || '').trim();
+}
+
+function createGeminiClient(apiKey: string): GoogleGenAI {
+  const isVertexExpress = apiKey.startsWith('AQ.');
+  return new GoogleGenAI({
+    apiKey,
+    ...(isVertexExpress ? { vertexai: true } : {}),
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
 async function callGeminiJson(params: {
   systemInstruction: string;
   promptText: string;
@@ -336,15 +424,12 @@ async function callGeminiJson(params: {
   imageMimeType?: string;
   schema: Record<string, unknown>;
 }): Promise<Record<string, unknown>> {
-  const apiKey = process.env['GEMINI_API_KEY'];
-  if (!apiKey || !apiKey.trim()) {
-    throw new Error('GEMINI_API_KEY is not configured');
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
   }
 
-  const ai = new GoogleGenAI({
-    apiKey: apiKey.trim(),
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-  });
+  const ai = createGeminiClient(apiKey);
 
   const inputPayload =
     params.imageBase64 && params.imageMimeType
@@ -367,9 +452,6 @@ async function callGeminiJson(params: {
       mime_type: 'application/json',
       schema: params.schema,
     },
-    generation_config: {
-      temperature: 0.45,
-    },
     store: false,
   });
 
@@ -386,21 +468,235 @@ async function callGeminiJson(params: {
   return extractJsonObject(textOut);
 }
 
+async function callGeminiSearchResearchJson(params: {
+  systemInstruction: string;
+  promptText: string;
+}): Promise<{
+  json: Record<string, unknown>;
+  sources: DailyResearchSource[];
+}> {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
+  }
+
+  const ai = createGeminiClient(apiKey);
+
+  const interaction = await ai.interactions.create({
+    model: 'gemini-helium',
+    input: params.promptText,
+    system_instruction: params.systemInstruction,
+    tools: [{ type: 'google_search' }],
+    store: false,
+  });
+
+  const rawInteraction = interaction as unknown as {
+    output_text?: string;
+    outputs?: Array<{ type?: string; text?: string }>;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{
+        type?: string;
+        text?: string;
+        annotations?: Array<{ type?: string; url?: string; title?: string }>;
+      }>;
+    }>;
+  };
+
+  const outputsText = (rawInteraction.outputs ?? [])
+    .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
+    .map((o) => o.text ?? '')
+    .join('\n')
+    .trim();
+  const textOut = (outputsText || rawInteraction.output_text || '').trim();
+
+  if (!textOut) {
+    throw new Error('Gemini search returned an empty response.');
+  }
+
+  const seenUrls = new Set<string>();
+  const sources: DailyResearchSource[] = [];
+  for (const step of rawInteraction.steps ?? []) {
+    if (step?.type !== 'model_output') continue;
+    for (const block of step.content ?? []) {
+      if (block?.type !== 'text') continue;
+      for (const ann of block.annotations ?? []) {
+        if (ann?.type === 'url_citation' && typeof ann.url === 'string' && ann.url.startsWith('http')) {
+          if (seenUrls.has(ann.url)) continue;
+          seenUrls.add(ann.url);
+          sources.push({
+            title:
+              typeof ann.title === 'string' && ann.title.trim()
+                ? ann.title.trim().slice(0, 70)
+                : (() => {
+                    try {
+                      return new URL(ann.url).hostname.replace(/^www\./, '');
+                    } catch {
+                      return 'Web Source';
+                    }
+                  })(),
+            url: ann.url,
+          });
+          if (sources.length >= 6) break;
+        }
+      }
+      if (sources.length >= 6) break;
+    }
+    if (sources.length >= 6) break;
+  }
+
+  return {
+    json: extractJsonObject(textOut),
+    sources,
+  };
+}
+
+const DAILY_IDEA_PALETTE = ['#F59E0B', '#2563EB', '#10B981', '#E11D48', '#7C3AED', '#0EA5E9'];
+
+function normalizeDailyIdeasPayload(params: {
+  raw: Record<string, unknown>;
+  dateKey: string;
+  provider: 'gemini' | 'groq';
+  fallbackUsed: boolean;
+  groundedWithSearch: boolean;
+  sources: DailyResearchSource[];
+}): DailyIdeasResponsePayload {
+  const rawIdeas = Array.isArray(params.raw['ideas']) ? params.raw['ideas'] : [];
+  const normalized: DailyVideoIdeaItem[] = [];
+
+  for (let i = 0; i < rawIdeas.length && normalized.length < 3; i++) {
+    const item = rawIdeas[i];
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const title = typeof obj['title'] === 'string' ? obj['title'].trim().slice(0, 80) : '';
+    const prompt = typeof obj['prompt'] === 'string' ? obj['prompt'].trim().slice(0, 500) : '';
+    if (!title || !prompt) continue;
+
+    const accentRaw = typeof obj['accentColor'] === 'string' ? obj['accentColor'].trim() : '';
+    const accentColor = /^#[0-9a-fA-F]{6}$/.test(accentRaw)
+      ? accentRaw
+      : DAILY_IDEA_PALETTE[normalized.length % DAILY_IDEA_PALETTE.length];
+
+    const aspectHint: '9:16' | '16:9' = obj['aspectHint'] === '16:9' ? '16:9' : '9:16';
+
+    normalized.push({
+      id: `${params.dateKey}-${normalized.length + 1}`,
+      category: ((typeof obj['category'] === 'string' && obj['category'].trim()) || 'Cubing Trend').slice(0, 26),
+      title,
+      hook: ((typeof obj['hook'] === 'string' && obj['hook'].trim()) || title).slice(0, 140),
+      researchAngle: (
+        (typeof obj['researchAngle'] === 'string' && obj['researchAngle'].trim()) ||
+        'Trending Rubik’s cube topic researched for today.'
+      ).slice(0, 160),
+      prompt,
+      suggestedPatternName:
+        typeof obj['suggestedPatternName'] === 'string'
+          ? obj['suggestedPatternName'].trim().slice(0, 60)
+          : '',
+      aspectHint,
+      durationLabel: (
+        (typeof obj['durationLabel'] === 'string' && obj['durationLabel'].trim()) ||
+        (aspectHint === '16:9' ? '45s YouTube' : '30s Short')
+      ).slice(0, 24),
+      accentColor,
+    });
+  }
+
+  if (normalized.length < 3) {
+    throw new Error('AI returned fewer than 3 valid daily cube video ideas.');
+  }
+
+  const researchSummary = (
+    (typeof params.raw['researchSummary'] === 'string' && params.raw['researchSummary'].trim()) ||
+    'Researched fresh Rubik’s cube patterns, speedcubing topics, and viral tricks for today.'
+  ).slice(0, 200);
+
+  return {
+    dateKey: params.dateKey,
+    generatedAt: new Date().toISOString(),
+    researchSummary,
+    provider: params.provider,
+    fallbackUsed: params.fallbackUsed,
+    groundedWithSearch: params.groundedWithSearch,
+    sources: params.sources,
+    ideas: normalized.slice(0, 3),
+  };
+}
+
+const GROQ_TEXT_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'];
+const GROQ_VISION_MODELS = ['qwen/qwen3.8-27b'];
+
+async function fetchLiveGroqModelIds(groqKey: string, wantVision: boolean): Promise<string[]> {
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${groqKey}` },
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as { data?: Array<{ id?: string; active?: boolean }> };
+    const excludedRe = /whisper|tts|guard|safeguard|prompt-guard|orpheus|playai|distil|compound/i;
+    const ids = (data.data ?? [])
+      .filter((m) => m && typeof m.id === 'string' && m.active !== false && !excludedRe.test(m.id))
+      .map((m) => m.id as string);
+    if (wantVision) {
+      return ids.filter((id) => /qwen3\.8|vision|vl|muse|multimodal/i.test(id));
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+async function requestGroqCompletion(params: {
+  groqKey: string;
+  model: string;
+  systemInstruction: string;
+  userContent: string | Array<Record<string, unknown>>;
+}): Promise<{ ok: true; content: string } | { ok: false; status: number; errText: string }> {
+  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${params.groqKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: params.model,
+      temperature: 0.45,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: params.systemInstruction },
+        { role: 'user', content: params.userContent },
+      ],
+    }),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    return { ok: false, status: resp.status, errText };
+  }
+
+  const data = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const content = data.choices?.[0]?.message?.content?.trim() ?? '';
+  if (!content) {
+    return { ok: false, status: 502, errText: 'Groq returned an empty response.' };
+  }
+  return { ok: true, content };
+}
+
 async function callGroqJson(params: {
   systemInstruction: string;
   promptText: string;
   imageBase64?: string;
   imageMimeType?: string;
 }): Promise<Record<string, unknown>> {
-  const groqKey = process.env['GROQ_API_KEY'];
-  if (!groqKey || !groqKey.trim()) {
+  const groqKey = getGroqApiKey();
+  if (!groqKey) {
     throw new Error('GROQ_API_KEY is not configured');
   }
 
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
-  const model = hasImage
-    ? 'meta-llama/llama-4-scout-17b-16e-instruct'
-    : 'llama-3.3-70b-versatile';
+  const candidates = [...(hasImage ? GROQ_VISION_MODELS : GROQ_TEXT_MODELS)];
 
   const userContent = hasImage
     ? [
@@ -412,36 +708,41 @@ async function callGroqJson(params: {
       ]
     : params.promptText;
 
-  const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${groqKey.trim()}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
+  const tried = new Set<string>();
+  let lastError = 'Groq request failed.';
+
+  for (let i = 0; i < candidates.length; i++) {
+    const model = candidates[i];
+    if (tried.has(model)) continue;
+    tried.add(model);
+
+    const res = await requestGroqCompletion({
+      groqKey,
       model,
-      temperature: 0.45,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: params.systemInstruction },
-        { role: 'user', content: userContent },
-      ],
-    }),
-  });
+      systemInstruction: params.systemInstruction,
+      userContent,
+    });
 
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`Groq API error (${resp.status}): ${errText.slice(0, 180)}`);
+    if (res.ok) {
+      return extractJsonObject(res.content);
+    }
+
+    lastError = `Groq API error (${res.status}) on ${model}: ${res.errText.slice(0, 180)}`;
+    const isModelUnavailable =
+      res.status === 404 ||
+      /model_not_found|decommissioned|not supported|does not exist/i.test(res.errText);
+
+    if (isModelUnavailable && i === candidates.length - 1) {
+      const liveModels = await fetchLiveGroqModelIds(groqKey, hasImage);
+      for (const liveId of liveModels) {
+        if (!tried.has(liveId)) candidates.push(liveId);
+      }
+    } else if (!isModelUnavailable && res.status >= 400 && res.status < 500 && res.status !== 429) {
+      break;
+    }
   }
 
-  const data = (await resp.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const content = data.choices?.[0]?.message?.content?.trim() ?? '';
-  if (!content) {
-    throw new Error('Groq returned an empty response.');
-  }
-  return extractJsonObject(content);
+  throw new Error(lastError);
 }
 
 async function runAiJsonWithFallback(params: {
@@ -456,13 +757,26 @@ async function runAiJsonWithFallback(params: {
   fallbackUsed: boolean;
   fallbackReason?: string;
 }> {
+  const hasGemini = Boolean(getGeminiApiKey());
+  const hasGroq = Boolean(getGroqApiKey());
+
+  if (!hasGemini && !hasGroq) {
+    throw new Error('GEMINI_API_KEY is not configured in Settings > Secrets.');
+  }
+
   let geminiErrMsg = '';
-  try {
-    const json = await callGeminiJson(params);
-    return { json, provider: 'gemini', fallbackUsed: false };
-  } catch (err) {
-    geminiErrMsg = err instanceof Error ? err.message : 'Gemini request failed';
-    console.warn('Gemini failed, falling back to Groq:', geminiErrMsg);
+  if (hasGemini) {
+    try {
+      const json = await callGeminiJson(params);
+      return { json, provider: 'gemini', fallbackUsed: false };
+    } catch (err) {
+      geminiErrMsg = err instanceof Error ? err.message : 'Gemini request failed';
+      if (!hasGroq) {
+        throw new Error(geminiErrMsg);
+      }
+    }
+  } else {
+    geminiErrMsg = 'GEMINI_API_KEY is not configured; used Groq.';
   }
 
   try {
@@ -475,7 +789,11 @@ async function runAiJsonWithFallback(params: {
     };
   } catch (groqErr) {
     const groqMsg = groqErr instanceof Error ? groqErr.message : 'Groq request failed';
-    throw new Error(`Gemini failed (${geminiErrMsg.slice(0, 120)}) and Groq fallback failed (${groqMsg.slice(0, 120)}).`);
+    throw new Error(
+      hasGemini
+        ? `Gemini failed (${geminiErrMsg.slice(0, 120)}) and Groq fallback failed (${groqMsg.slice(0, 120)}).`
+        : groqMsg
+    );
   }
 }
 
@@ -514,7 +832,147 @@ app.use((req, res, next) => {
   }
 });
 
+// Allow Android APK WebView (appassets.androidplatform.net) & active app origin on Bearer-auth /api/ai routes
+app.use('/api/ai', (req, res, next) => {
+  const origin = req.headers.origin;
+  if (
+    typeof origin === 'string' &&
+    (origin === 'https://appassets.androidplatform.net' || isAllowedRequestOrigin(origin))
+  ) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
+
 // ---- AI Director Routes (Admin Only) ----
+app.post('/api/ai/daily-ideas', requireAdmin, async (req: AuthedRequest, res: Response) => {
+  const rawDate = typeof req.body?.dateKey === 'string' ? req.body.dateKey.trim() : '';
+  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+    ? rawDate
+    : new Date().toISOString().slice(0, 10);
+  const forceRefresh = Boolean(req.body?.forceRefresh);
+  const excludeTitles = Array.isArray(req.body?.excludeTitles)
+    ? req.body.excludeTitles
+        .filter((x: unknown): x is string => typeof x === 'string')
+        .map((x: string) => x.trim().slice(0, 80))
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
+
+  const cached = dailyIdeasCache.get(dateKey);
+  if (!forceRefresh && cached) {
+    res.json({ cached: true, ...cached });
+    return;
+  }
+
+  const availablePatterns = Array.isArray(req.body?.patternNames)
+    ? req.body.patternNames
+        .filter((x: unknown): x is string => typeof x === 'string')
+        .map((x: string) => x.trim().slice(0, 48))
+        .filter(Boolean)
+        .slice(0, 40)
+    : [];
+
+  const systemInstruction = `You are a senior Rubik's Cube & Speedcubing Content Researcher for CubeRush AI Video Studio.
+Every day you research the cubing community (speedcubing world records, WCA events, classic 3x3 cube art patterns, F2L/OLL/PLL tricks, finger-trick hacks, cubing optical illusions, parity & cube math secrets, blindfolded cubing, smart cubes, hardware trends) and pitch EXACTLY 3 distinct, high-retention video ideas for today.
+Your output MUST cover 3 DIFFERENT sub-fields of cubing (for example: #1 Pattern Art or Visual Illusion, #2 Speedcubing / Record / Hardware / Algorithm Science, #3 Trick, Hack, Challenge, or Beginner Brain-Teaser).
+Respond ONLY with a valid JSON object (no markdown commentary) with:
+{
+  "researchSummary": "1 concise sentence summarizing today's researched cube trends",
+  "ideas": [
+    {
+      "category": "2-word niche tag like Pattern Art / WCA Record / Speed Hack / Illusion / Finger Tricks / Cube Math",
+      "title": "Punchy 5-9 word video title",
+      "hook": "Compelling 1-sentence opening hook viewers can't scroll past",
+      "researchAngle": "1 brief sentence explaining the real cubing insight or trend behind this idea",
+      "prompt": "Ready-to-use creative brief (2-3 sentences) for our 3D Rubik's Cube AI Video Director specifying the visual cube story, move/pattern vibe, and pacing",
+      "suggestedPatternName": "Exact pattern name from provided list if a specific classic 3x3 pattern fits best, or empty string",
+      "aspectHint": "9:16" or "16:9",
+      "durationLabel": "e.g. 28s Reel or 45s Short or 60s HD",
+      "accentColor": "#F59E0B" (or another vivid 6-digit hex like "#2563EB", "#10B981", "#E11D48", "#7C3AED")
+    }
+  ]
+}
+CRITICAL: "ideas" MUST contain EXACTLY 3 distinct objects.`;
+
+  const promptText = [
+    `Date for today's daily research batch: ${dateKey}.`,
+    'Research current and timeless high-performing Rubik’s cube topics, viral speedcubing concepts, world records, optical illusions, and cube algorithm tricks.',
+    availablePatterns.length > 0
+      ? `Built-in 3D pattern library names you may optionally pair with a video idea when relevant: ${availablePatterns.join(', ')}.`
+      : '',
+    excludeTitles.length > 0
+      ? `Do NOT repeat or closely paraphrase these previously shown titles: ${excludeTitles.join(' | ')}.`
+      : '',
+    'Produce EXACTLY 3 diverse, engaging cube video ideas for today as strictly valid JSON.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  try {
+    let finalPayload: DailyIdeasResponsePayload | null = null;
+
+    if (getGeminiApiKey()) {
+      try {
+        const searchResult = await callGeminiSearchResearchJson({
+          systemInstruction,
+          promptText,
+        });
+        finalPayload = normalizeDailyIdeasPayload({
+          raw: searchResult.json,
+          dateKey,
+          provider: 'gemini',
+          fallbackUsed: false,
+          groundedWithSearch: true,
+          sources: searchResult.sources,
+        });
+      } catch {
+        // Fall through cleanly to structured Gemini/Groq fallback
+      }
+    }
+
+    if (!finalPayload) {
+      const fallbackResult = await runAiJsonWithFallback({
+        systemInstruction,
+        promptText,
+        schema: DAILY_IDEAS_SCHEMA,
+      });
+      finalPayload = normalizeDailyIdeasPayload({
+        raw: fallbackResult.json,
+        dateKey,
+        provider: fallbackResult.provider,
+        fallbackUsed: fallbackResult.fallbackUsed,
+        groundedWithSearch: false,
+        sources: [],
+      });
+    }
+
+    // Prune old cache days (keep max 14 days)
+    while (dailyIdeasCache.size >= 14) {
+      const oldestKey = dailyIdeasCache.keys().next().value;
+      if (!oldestKey) break;
+      dailyIdeasCache.delete(oldestKey);
+    }
+    dailyIdeasCache.set(dateKey, finalPayload);
+
+    res.json({ cached: false, ...finalPayload });
+  } catch (err) {
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Could not complete today’s AI cube research right now.',
+    });
+  }
+});
+
 app.post('/api/ai/plan-video', requireAdmin, async (req: AuthedRequest, res: Response) => {
   const idea = typeof req.body?.idea === 'string' ? req.body.idea.trim().slice(0, 1200) : '';
   const imageBase64Raw =
@@ -532,13 +990,8 @@ app.post('/api/ai/plan-video', requireAdmin, async (req: AuthedRequest, res: Res
   const selDesc =
     typeof rawSel?.['description'] === 'string' ? rawSel['description'].trim().slice(0, 300) : '';
   const selAlgRaw = typeof rawSel?.['alg'] === 'string' ? rawSel['alg'].trim().slice(0, 400) : '';
-  const selIsDisplayPreset = Boolean(rawSel?.['isDisplayPreset']);
   const hasSelectedPattern = Boolean(selName);
-  const forcedPatternMoves = selAlgRaw
-    ? sanitizeMoves(selAlgRaw, 60)
-    : selIsDisplayPreset && hasSelectedPattern
-    ? ['y', "y'", 'x', "x'", 'y', "y'"]
-    : undefined;
+  const forcedPatternMoves = selAlgRaw ? sanitizeMoves(selAlgRaw, 60) : undefined;
 
   if (!idea && !imageBase64Raw && !hasSelectedPattern) {
     res.status(400).json({

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -9,10 +9,8 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
-import { COLOR_HEX, type PaintedColor } from '../cube/types';
 import { parseAlgorithm } from '../cube/notation';
 import {
   PATTERN_CATEGORIES,
@@ -20,38 +18,8 @@ import {
   type PatternCategory,
 } from '../data/patterns';
 import { useFirebase } from '../lib/FirebaseContext';
-
-const COLOR_LABEL: Record<PaintedColor, string> = {
-  W: 'White',
-  Y: 'Yellow',
-  G: 'Green',
-  B: 'Blue',
-  R: 'Red',
-  O: 'Orange',
-};
-
-function PatternPreview({
-  front,
-  className = 'w-16 h-16 sm:w-[74px] sm:h-[74px]',
-}: {
-  front: CubePattern['front'];
-  className?: string;
-}) {
-  return (
-    <div
-      className={`clay-tile-frame grid grid-cols-3 gap-[3px] shrink-0 ${className}`}
-      aria-hidden="true"
-    >
-      {front.map((color, i) => (
-        <span
-          key={i}
-          className="rounded-[3.5px] border border-black/15"
-          style={{ backgroundColor: COLOR_HEX[color] }}
-        />
-      ))}
-    </div>
-  );
-}
+import { patternThumbnailRenderer } from '../three/patternThumbnailRenderer';
+import { Pattern3DCube } from './Pattern3DCube';
 
 interface PatternsGalleryProps {
   onOpenPattern: (pattern: CubePattern) => void;
@@ -67,6 +35,15 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
   const [region, setRegion] = useState<'All' | 'Asia' | 'Europe' | 'Americas' | 'Africa' | 'Oceania'>('All');
   const [query, setQuery] = useState('');
 
+  useEffect(() => {
+    void patternThumbnailRenderer.warmFromCache();
+  }, []);
+
+  const algPatterns = useMemo(
+    () => patterns.filter((p) => Boolean(p.alg && parseAlgorithm(p.alg).length > 0)),
+    [patterns]
+  );
+
   const allCategories = useMemo(() => {
     const seen = new Set<string>();
     const list: string[] = [];
@@ -80,13 +57,13 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
     };
     for (const c of PATTERN_CATEGORIES) pushUnique(c);
     for (const c of customCategories) pushUnique(c.name);
-    for (const p of patterns) pushUnique(p.category);
+    for (const p of algPatterns) pushUnique(p.category);
     return list;
-  }, [customCategories, patterns]);
+  }, [customCategories, algPatterns]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return patterns.filter((p) => {
+    return algPatterns.filter((p) => {
       if (category !== 'All' && p.category !== category) return false;
       if (category === 'Flags' && region !== 'All' && p.region !== region) return false;
       if (q) {
@@ -99,15 +76,15 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
       }
       return true;
     });
-  }, [patterns, category, region, query]);
+  }, [algPatterns, category, region, query]);
 
   const categoryCounts = useMemo(() => {
-    const map: Record<string, number> = { All: patterns.length };
-    for (const p of patterns) {
+    const map: Record<string, number> = { All: algPatterns.length };
+    for (const p of algPatterns) {
       map[p.category] = (map[p.category] ?? 0) + 1;
     }
     return map;
-  }, [patterns]);
+  }, [algPatterns]);
 
   return (
     <section className="relative w-full h-full flex flex-col bg-[#E7ECF5] overflow-hidden">
@@ -124,7 +101,7 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
               </p>
             </div>
             <span className="clay-card-active font-mono text-[12px] font-bold text-[#B45A00] px-3 py-1 rounded-2xl tabular-nums shrink-0">
-              {filtered.length} / {patterns.length}
+              {filtered.length} / {algPatterns.length}
             </span>
           </div>
 
@@ -135,7 +112,7 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search countries, flags, classic patterns, icons..."
+              placeholder="Search classic, geometric, snakes, flag patterns..."
               className="clay-input w-full pl-10 pr-3.5 py-2.5 text-[13px] rounded-2xl"
             />
           </div>
@@ -208,7 +185,12 @@ export function PatternsGallery({ onOpenPattern, onCreatePattern }: PatternsGall
                     className="clay-card clay-card-hover group flex flex-col items-center text-center gap-2.5 p-3.5 cursor-pointer"
                   >
                     <div className="transition-transform duration-150 group-hover:scale-105">
-                      <PatternPreview front={p.front} className="w-[68px] h-[68px] sm:w-[76px] sm:h-[76px]" />
+                      <Pattern3DCube
+                        patternId={p.id}
+                        alg={p.alg}
+                        front={p.front}
+                        className="w-[74px] h-[74px] sm:w-[82px] sm:h-[82px]"
+                      />
                     </div>
                     <div className="min-w-0 w-full">
                       <div className="text-[13px] font-bold text-[#1F2937] group-hover:text-[#B45A00] transition-colors truncate">
@@ -266,8 +248,6 @@ interface PatternPlayerPanelProps {
   onStepBack: () => void;
   onJumpToStep: (idx: number) => void;
   onShowFinal: () => void;
-  onReplayDrop: () => void;
-  onResetSolved: () => void;
   canDelete?: boolean;
   onDeletePattern?: (patternId: string) => void;
 }
@@ -289,40 +269,36 @@ export function PatternPlayerPanel({
   onStepBack,
   onJumpToStep,
   onShowFinal,
-  onReplayDrop,
-  onResetSolved,
   canDelete = false,
   onDeletePattern,
 }: PatternPlayerPanelProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const moves = useMemo(() => (pattern.alg ? parseAlgorithm(pattern.alg) : []), [pattern.alg]);
-  const hasAlg = moves.length > 0;
+  const moves = useMemo(() => parseAlgorithm(pattern.alg), [pattern.alg]);
   const totalSteps = moves.length;
-  const isAtEnd = hasAlg && stepIdx >= totalSteps && !isShowingFinalPreview;
-  const progressPct = hasAlg
-    ? isShowingFinalPreview
-      ? 100
-      : Math.round((stepIdx / totalSteps) * 100)
-    : 100;
-
-  const rowLabels = ['Top row', 'Middle row', 'Bottom row'];
-  const rows = [
-    pattern.front.slice(0, 3),
-    pattern.front.slice(3, 6),
-    pattern.front.slice(6, 9),
-  ];
+  const isAtEnd = totalSteps > 0 && stepIdx >= totalSteps && !isShowingFinalPreview;
+  const progressPct =
+    totalSteps > 0
+      ? isShowingFinalPreview
+        ? 100
+        : Math.round((stepIdx / totalSteps) * 100)
+      : 100;
 
   return (
     <aside className="clay-panel w-full flex-1 min-h-0 overflow-y-auto border-t lg:border-t-0 lg:border-l border-white/75 p-4 sm:p-5 flex flex-col gap-4 lg:w-[410px] lg:h-full lg:flex-none">
       {/* Header + Back */}
       <div className="flex items-start gap-3">
-        <PatternPreview front={pattern.front} className="w-[64px] h-[64px]" />
+        <Pattern3DCube
+          patternId={pattern.id}
+          alg={pattern.alg}
+          front={pattern.front}
+          className="w-[68px] h-[68px]"
+        />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold text-[#B45A00] truncate">
               {pattern.category}
               {pattern.region ? ` · ${pattern.region}` : ''}
-              {hasAlg ? ` · ${totalSteps} moves` : ''}
+              {` · ${totalSteps} moves`}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               {canDelete && onDeletePattern && (
@@ -370,8 +346,6 @@ export function PatternPlayerPanel({
         </div>
       </div>
 
-      {hasAlg ? (
-        <>
           {/* Step Progress Bar & Controls */}
           <div className="clay-card p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between text-[12px]">
@@ -393,7 +367,7 @@ export function PatternPlayerPanel({
 
             <div className="clay-inset w-full h-2.5 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-200"
+                className="h-full rounded-full cr-fill-amber transition-all duration-200"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -536,64 +510,6 @@ export function PatternPlayerPanel({
               })}
             </div>
           </div>
-        </>
-      ) : (
-        <>
-          {/* Flag / Icon / Letter Action Controls */}
-          <div className="clay-card p-3.5 flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={onReplayDrop}
-                className="clay-btn-primary flex items-center justify-center gap-1.5 py-2.5 px-3 text-[12.5px] rounded-2xl cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                Animate Drop
-              </button>
-              <button
-                type="button"
-                onClick={onResetSolved}
-                className="clay-btn flex items-center justify-center gap-1.5 py-2.5 px-3 text-[12.5px] rounded-2xl cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Solved Cube
-              </button>
-            </div>
-          </div>
-
-          {/* Front Face Row-by-Row Color Guide */}
-          <div className="flex flex-col gap-2.5">
-            <h3 className="text-[12px] font-bold uppercase tracking-wider text-[#526179] px-0.5">
-              Front Face Color Steps
-            </h3>
-            <div className="flex flex-col gap-2">
-              {rows.map((row, rIdx) => (
-                <div
-                  key={rowLabels[rIdx]}
-                  className="clay-card-sm px-3.5 py-2.5 flex items-center justify-between gap-3"
-                >
-                  <span className="text-[12px] font-bold text-[#526179] shrink-0">
-                    {rowLabels[rIdx]}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {row.map((col, cIdx) => (
-                      <div key={cIdx} className="flex items-center gap-1.5">
-                        <span
-                          className="w-4 h-4 rounded-md border border-black/15 shadow-sm shrink-0"
-                          style={{ backgroundColor: COLOR_HEX[col] }}
-                        />
-                        <span className="text-[11.5px] text-[#1F2937] font-bold">
-                          {COLOR_LABEL[col]}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </>
-      )}
     </aside>
   );
 }

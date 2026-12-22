@@ -1,10 +1,11 @@
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  createContext,
   type ReactNode,
 } from 'react';
 import {
@@ -24,8 +25,14 @@ import { FINGER_TRICK_LESSONS, type FingerTrickLesson } from '../data/fingerTric
 import { OLL_CASES } from '../data/ollCases';
 import { CUBE_PATTERNS, type CubePattern } from '../data/patterns';
 import { PLL_CASES } from '../data/pllCases';
-import { auth, googleProvider, isAdminEmail } from './firebase';
-import { subscribeCatalog, type PatternCategoryDoc } from './firebaseSync';
+import { auth, CATALOG_VERSION, googleProvider, isAdminEmail } from './firebase';
+import {
+  loadLocalCatalogCache,
+  purgeAndSyncPatternsInFirestore,
+  subscribeCatalog,
+  type CatalogMeta,
+  type PatternCategoryDoc,
+} from './firebaseSync';
 
 const AUTH_LAST_VISIT_KEY = 'cuberush_auth_last_visit';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days rolling window
@@ -138,18 +145,23 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   const [emailVerified, setEmailVerified] = useState(false);
   const [connected, setConnected] = useState(false);
 
-  // Instant bundled defaults, seamlessly overridden by live Firestore snapshots
-  const [patterns, setPatterns] = useState<CubePattern[]>(CUBE_PATTERNS);
-  const [customCategories, setCustomCategories] = useState<PatternCategoryDoc[]>([]);
-  const [algorithms, setAlgorithms] = useState<AlgCase[]>(() => [
-    ...OLL_CASES,
-    ...PLL_CASES,
-  ]);
-  const [fingerTricks, setFingerTricks] = useState<FingerTrickLesson[]>(
-    FINGER_TRICK_LESSONS
+  // Instant offline-first boot from persisted local catalog cache (0ms, zero blank flicker)
+  const initialCache = useMemo(() => loadLocalCatalogCache(), []);
+  const [dbPatterns, setDbPatterns] = useState<CubePattern[] | null>(() => initialCache.patterns);
+  const [catalogMeta, setCatalogMeta] = useState<CatalogMeta | null | undefined>(() =>
+    initialCache.meta ?? undefined
   );
-  const [guideSteps, setGuideSteps] = useState<GuideStep[]>(BEGINNER_GUIDE_STEPS);
+  const [hasLegacyDbPatterns, setHasLegacyDbPatterns] = useState(false);
+  const [customCategories, setCustomCategories] = useState<PatternCategoryDoc[]>(
+    () => initialCache.categories
+  );
+  const [algorithms, setAlgorithms] = useState<AlgCase[]>(() => initialCache.algorithms);
+  const [fingerTricks, setFingerTricks] = useState<FingerTrickLesson[]>(
+    () => initialCache.fingerTricks
+  );
+  const [guideSteps, setGuideSteps] = useState<GuideStep[]>(() => initialCache.guideSteps);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const purgeTriggeredRef = useRef(false);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
@@ -196,7 +208,11 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = subscribeCatalog(
       (patch) => {
-        if (patch.patterns && patch.patterns.length > 0) setPatterns(patch.patterns);
+        if (patch.patterns !== undefined) setDbPatterns(patch.patterns);
+        if (patch.hasLegacyDbPatterns !== undefined) {
+          setHasLegacyDbPatterns(patch.hasLegacyDbPatterns);
+        }
+        if (patch.meta !== undefined) setCatalogMeta(patch.meta);
         if (patch.categories) setCustomCategories(patch.categories);
         if (patch.algorithms && patch.algorithms.length > 0) setAlgorithms(patch.algorithms);
         if (patch.fingerTricks && patch.fingerTricks.length > 0)
@@ -335,6 +351,44 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
   );
 
   const isAdmin = Boolean(user && emailVerified && isAdminEmail(user.email));
+
+  // Automatically purge all legacy no-alg ("Animate Drop") docs from Firestore DB
+  // and push the White-Top / Red-Front catalog as soon as an Admin session is active.
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user) {
+      purgeTriggeredRef.current = false;
+      return;
+    }
+    const needsSync =
+      hasLegacyDbPatterns ||
+      catalogMeta === null ||
+      (catalogMeta !== undefined && catalogMeta.version < CATALOG_VERSION);
+
+    if (!needsSync || purgeTriggeredRef.current) return;
+    purgeTriggeredRef.current = true;
+    void purgeAndSyncPatternsInFirestore(user.uid).catch((err) => {
+      purgeTriggeredRef.current = false;
+      console.error('Failed to purge & sync patterns:', err);
+    });
+  }, [authReady, isAdmin, user, hasLegacyDbPatterns, catalogMeta]);
+
+  const patterns = useMemo(() => {
+    const validDb = (dbPatterns ?? []).filter(
+      (p) => Boolean(p.alg && p.alg.trim().length > 0) && p.id !== 'snake-python'
+    );
+    const dbNeedsSync =
+      catalogMeta === undefined ||
+      catalogMeta === null ||
+      catalogMeta.version < CATALOG_VERSION ||
+      hasLegacyDbPatterns;
+
+    if (validDb.length === 0 || dbNeedsSync) {
+      const customFromDb = validDb.filter((p) => p.isCustom);
+      return [...CUBE_PATTERNS, ...customFromDb];
+    }
+
+    return validDb;
+  }, [catalogMeta, dbPatterns, hasLegacyDbPatterns]);
 
   const value = useMemo<FirebaseContextValue>(
     () => ({

@@ -113,7 +113,7 @@ export function BottomNav({ activeTab, onSelectTab, isAdmin = false }: BottomNav
               className={`relative min-w-0 min-h-[52px] flex flex-col items-center justify-center gap-0.5 py-2 px-1 rounded-2xl text-[10.5px] sm:text-[11.5px] leading-tight font-bold transition-colors cursor-pointer touch-manipulation whitespace-nowrap overflow-hidden ${
                 active
                   ? 'clay-nav-active'
-                  : 'text-[#526179] hover:text-[#1F2937] hover:bg-white/45 active:scale-[0.96]'
+                  : 'text-[#526179] hover:text-[#1F2937] cr-nav-idle active:scale-[0.96]'
               }`}
             >
               <Icon className="w-[19px] h-[19px] shrink-0" strokeWidth={active ? 2.4 : 2} />

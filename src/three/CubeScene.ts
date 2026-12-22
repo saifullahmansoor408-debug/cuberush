@@ -61,8 +61,8 @@ function createRoundedCubieGeometry(): THREE.ExtrudeGeometry {
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
-    bevelSegments: 4,
-    curveSegments: 8,
+    bevelSegments: 2,
+    curveSegments: 5,
   });
   geo.center();
   return geo;
@@ -77,8 +77,8 @@ function createStickerTileGeometry(): THREE.ExtrudeGeometry {
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 8,
+    bevelSegments: 1,
+    curveSegments: 5,
   });
   geo.center();
 
@@ -321,8 +321,18 @@ export class CubeScene {
   private rimLight!: THREE.DirectionalLight;
 
   private contextLost = false;
+  private paused = false;
   private resizeObserver: ResizeObserver | null = null;
   private lastAspect = 1.6;
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const rawDpr = window.devicePixelRatio || 1;
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      (navigator.maxTouchPoints > 0 || window.innerWidth < 900);
+    return Math.min(rawDpr, isMobile ? 1.5 : 2);
+  }
 
   constructor(container: HTMLElement, callbacks: CubeSceneCallbacks = {}) {
     this.container = container;
@@ -338,12 +348,14 @@ export class CubeScene {
 
     this.camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 80);
     const initDist = this.getResponsiveDistMult(width, height);
-    this.camera.position.set(5.45 * initDist, 4.35 * initDist, 6.25 * initDist);
+    // Strictly 2-side default framing: Top (White) and Front (Red) only (x = 0)
+    this.camera.position.set(0, 5.2 * initDist, 7.7 * initDist);
 
-    // Create a single WebGLRenderer directly (no throwaway probe canvas / loseContext call)
+    // Create a single WebGLRenderer directly (alpha enabled for seamless recording backdrop compositing)
     try {
       this.renderer = new THREE.WebGLRenderer({
         antialias: true,
+        alpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'default',
         failIfMajorPerformanceCaveat: false,
@@ -351,6 +363,7 @@ export class CubeScene {
     } catch {
       this.renderer = new THREE.WebGLRenderer({
         antialias: false,
+        alpha: true,
         preserveDrawingBuffer: true,
         powerPreference: 'default',
         failIfMajorPerformanceCaveat: false,
@@ -373,7 +386,7 @@ export class CubeScene {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(width, height);
@@ -456,10 +469,14 @@ export class CubeScene {
     this.scene.add(this.hemiLight);
 
     // Clean neutral key light from upper-right
+    const isMobileShadow =
+      typeof navigator !== 'undefined' &&
+      (navigator.maxTouchPoints > 0 || window.innerWidth < 900);
+    const shadowSize = isMobileShadow ? 512 : 1024;
     this.keyLight = new THREE.DirectionalLight(0xffffff, 0.96);
     this.keyLight.position.set(7.5, 9.8, 5.2);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 26;
     const d = 4.6;
@@ -1220,7 +1237,7 @@ export class CubeScene {
     this.blastZMax = 1.95;
 
     this.camTargetLook.set(0, -0.38, 0);
-    this.camTargetPos = new THREE.Vector3(1.15 * mult, 3.65 * mult, 11.4 * mult);
+    this.camTargetPos = new THREE.Vector3(0, 3.65 * mult, 11.4 * mult);
 
     const sm = this.shadowMesh.material as THREE.MeshBasicMaterial;
     sm.opacity = 0;
@@ -1605,19 +1622,20 @@ export class CubeScene {
     const mult = this.getResponsiveDistMult(width, height);
     switch (preset) {
       case 'iso':
-        this.camTargetPos = new THREE.Vector3(5.4, 4.4, 6.2).multiplyScalar(mult);
+        // Strictly 2-side default view: White Top (+Y) and Red Front (+Z) only
+        this.camTargetPos = new THREE.Vector3(0, 5.2, 7.7).multiplyScalar(mult);
         break;
       case 'front':
-        this.camTargetPos = new THREE.Vector3(0.4, 0.6, 8.2).multiplyScalar(mult);
+        this.camTargetPos = new THREE.Vector3(0, 0.0, 8.6).multiplyScalar(mult);
         break;
       case 'top':
-        this.camTargetPos = new THREE.Vector3(0.1, 8.4, 2.2).multiplyScalar(mult);
+        this.camTargetPos = new THREE.Vector3(0, 8.6, 1.8).multiplyScalar(mult);
         break;
       case 'back-left':
         this.camTargetPos = new THREE.Vector3(-5.8, 3.8, -5.8).multiplyScalar(mult);
         break;
       case 'bottom':
-        this.camTargetPos = new THREE.Vector3(4.2, -5.2, 5.2).multiplyScalar(mult);
+        this.camTargetPos = new THREE.Vector3(0, -5.2, 7.7).multiplyScalar(mult);
         break;
     }
   }
@@ -2136,13 +2154,51 @@ export class CubeScene {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(targetW, targetH, false);
     } else {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      this.renderer.setPixelRatio(this.getTargetPixelRatio());
       this.renderer.setSize(width, height, false);
     }
   }
 
+  public setPaused(paused: boolean) {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.frameId = 0;
+    } else if (!this.disposed && !this.contextLost && document.visibilityState !== 'hidden') {
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.lastFrameTime = performance.now();
+      this.onResize();
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private onVisibilityChange = () => {
+    if (this.disposed) return;
+    if (document.visibilityState === 'hidden') {
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.frameId = 0;
+    } else if (!this.paused && !this.contextLost && this.frameId === 0) {
+      this.lastFrameTime = performance.now();
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
   public setRecordingMode(active: boolean) {
     this.recordingMode = active;
+    if (active) {
+      this.scene.background = null;
+      this.scene.fog = null;
+      this.renderer.setClearColor(0x000000, 0);
+    } else {
+      const isDark = this.theme === 'obsidian';
+      const bgHex = isDark ? 0x0e1014 : 0xe7ecf5;
+      this.scene.fog = new THREE.FogExp2(bgHex, 0.024);
+      this.setTheme(this.theme);
+    }
     this.applyRendererSize();
     if (!this.contextLost && !this.disposed) {
       this.renderer.render(this.scene, this.camera);
@@ -2163,7 +2219,7 @@ export class CubeScene {
         const mult = this.getResponsiveDistMult(width, height);
         this.blastXBound = aspect < 0.85 ? 2.15 : aspect < 1.2 ? 2.85 : 3.65;
         this.camTargetLook.set(0, -0.38, 0);
-        this.camTargetPos = new THREE.Vector3(1.15 * mult, 3.65 * mult, 11.4 * mult);
+        this.camTargetPos = new THREE.Vector3(0, 3.65 * mult, 11.4 * mult);
       } else {
         this.setCameraPreset('iso');
       }
@@ -2174,6 +2230,7 @@ export class CubeScene {
   private bindEvents() {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('orientationchange', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.onResize());
       this.resizeObserver.observe(this.container);
@@ -2186,7 +2243,18 @@ export class CubeScene {
   }
 
   private tick = () => {
-    if (this.disposed) return;
+    if (this.disposed || this.paused) {
+      this.frameId = 0;
+      return;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.frameId = 0;
+      return;
+    }
+    if (this.container.clientWidth === 0 || this.container.clientHeight === 0) {
+      this.frameId = window.setTimeout(this.tick, 180);
+      return;
+    }
     const now = performance.now();
     const dt = Math.min((now - this.lastFrameTime) / 1000, 0.05);
     this.lastFrameTime = now;
@@ -2453,7 +2521,7 @@ export class CubeScene {
         this.liftHoldTimer = window.setTimeout(() => {
           this.liftHoldTimer = null;
           done?.();
-        }, 650);
+        }, 260);
       }
     } else if (this.liftHoldingEmpty) {
       // Hold empty stage briefly while final outro frames flush into video encoder
@@ -2695,6 +2763,7 @@ export class CubeScene {
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('orientationchange', this.onResize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);

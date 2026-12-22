@@ -57,6 +57,86 @@ export interface OAuthStatusResponse {
   providers: Record<SocialProvider, ProviderStatusInfo>;
 }
 
+export interface DailyResearchSource {
+  title: string;
+  url: string;
+}
+
+export interface DailyVideoIdea {
+  id: string;
+  category: string;
+  title: string;
+  hook: string;
+  researchAngle: string;
+  prompt: string;
+  suggestedPatternName: string;
+  aspectHint: '9:16' | '16:9';
+  durationLabel: string;
+  accentColor: string;
+}
+
+export interface DailyIdeasResponse {
+  cached?: boolean;
+  dateKey: string;
+  generatedAt: string;
+  researchSummary: string;
+  provider: 'gemini' | 'groq';
+  fallbackUsed: boolean;
+  groundedWithSearch: boolean;
+  sources: DailyResearchSource[];
+  ideas: DailyVideoIdea[];
+}
+
+const DAILY_IDEAS_STORAGE_KEY = 'cuberush_daily_ai_ideas_v1';
+const FALLBACK_ANDROID_API_ORIGIN =
+  'https://ais-pre-wqk3t67qyzkgoyn4iq5h5y-1031459196677.asia-northeast1.run.app';
+
+function resolveAiEndpoint(apiPath: string): { url: string; crossOrigin: boolean } {
+  if (typeof window !== 'undefined' && window.location.hostname === 'appassets.androidplatform.net') {
+    const customBase = (
+      (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.[
+        'VITE_API_BASE_URL'
+      ] || FALLBACK_ANDROID_API_ORIGIN
+    ).replace(/\/+$/, '');
+    return { url: `${customBase}${apiPath}`, crossOrigin: true };
+  }
+  return { url: apiPath, crossOrigin: false };
+}
+
+export function getLocalDateKey(date = new Date()): string {
+  const yyyy = date.getFullYear();
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export function readCachedDailyIdeas(dateKey = getLocalDateKey()): DailyIdeasResponse | null {
+  try {
+    const raw = localStorage.getItem(DAILY_IDEAS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as DailyIdeasResponse;
+    if (
+      parsed &&
+      parsed.dateKey === dateKey &&
+      Array.isArray(parsed.ideas) &&
+      parsed.ideas.length === 3
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedDailyIdeas(payload: DailyIdeasResponse): void {
+  try {
+    localStorage.setItem(DAILY_IDEAS_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 async function getAdminHeaders(extra?: Record<string, string>): Promise<Headers> {
   const headers = new Headers(extra);
   const currentUser = auth.currentUser;
@@ -77,6 +157,44 @@ async function parseError(resp: Response, fallback: string): Promise<string> {
   return `${fallback} (HTTP ${resp.status})`;
 }
 
+export async function fetchDailyVideoIdeas(options?: {
+  forceRefresh?: boolean;
+  patternNames?: string[];
+  excludeTitles?: string[];
+}): Promise<DailyIdeasResponse> {
+  const dateKey = getLocalDateKey();
+  const forceRefresh = Boolean(options?.forceRefresh);
+
+  if (!forceRefresh) {
+    const localHit = readCachedDailyIdeas(dateKey);
+    if (localHit) {
+      return { ...localHit, cached: true };
+    }
+  }
+
+  const headers = await getAdminHeaders({ 'Content-Type': 'application/json' });
+  const { url, crossOrigin } = resolveAiEndpoint('/api/ai/daily-ideas');
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers,
+    credentials: crossOrigin ? 'omit' : 'include',
+    body: JSON.stringify({
+      dateKey,
+      forceRefresh,
+      patternNames: options?.patternNames ?? [],
+      excludeTitles: options?.excludeTitles ?? [],
+    }),
+  });
+  if (!resp.ok) {
+    throw new Error(await parseError(resp, 'Failed to research daily video ideas'));
+  }
+  const data = (await resp.json()) as DailyIdeasResponse;
+  if (Array.isArray(data.ideas) && data.ideas.length === 3) {
+    writeCachedDailyIdeas(data);
+  }
+  return data;
+}
+
 export async function planAiVideo(payload: {
   idea: string;
   imageBase64?: string;
@@ -87,14 +205,14 @@ export async function planAiVideo(payload: {
     category: string;
     alg?: string;
     description?: string;
-    isDisplayPreset?: boolean;
   };
 }): Promise<PlanVideoResponse> {
   const headers = await getAdminHeaders({ 'Content-Type': 'application/json' });
-  const resp = await fetch('/api/ai/plan-video', {
+  const { url, crossOrigin } = resolveAiEndpoint('/api/ai/plan-video');
+  const resp = await fetch(url, {
     method: 'POST',
     headers,
-    credentials: 'include',
+    credentials: crossOrigin ? 'omit' : 'include',
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {
@@ -113,10 +231,11 @@ export async function regeneratePlatformMetadata(payload: {
   metadata: Pick<VideoPlan, 'youtube' | 'facebook' | 'instagram'>;
 }> {
   const headers = await getAdminHeaders({ 'Content-Type': 'application/json' });
-  const resp = await fetch('/api/ai/generate-metadata', {
+  const { url, crossOrigin } = resolveAiEndpoint('/api/ai/generate-metadata');
+  const resp = await fetch(url, {
     method: 'POST',
     headers,
-    credentials: 'include',
+    credentials: crossOrigin ? 'omit' : 'include',
     body: JSON.stringify(payload),
   });
   if (!resp.ok) {

@@ -170,7 +170,7 @@ export function StatsView({
             </div>
             <div className="clay-inset h-3 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-300"
+                className="h-full rounded-full cr-fill-amber transition-all duration-300"
                 style={{ width: `${(ollLearned / Math.max(1, ollCases.length)) * 100}%` }}
               />
             </div>
@@ -185,7 +185,7 @@ export function StatsView({
             </div>
             <div className="clay-inset h-3 rounded-full overflow-hidden p-0.5">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-[#4AE390] to-[#1FB869] transition-all duration-300"
+                className="h-full rounded-full cr-fill-green transition-all duration-300"
                 style={{ width: `${(pllLearned / Math.max(1, pllCases.length)) * 100}%` }}
               />
             </div>
@@ -307,7 +307,7 @@ export function StatsView({
                     const eff = effectiveTimeMs(s);
                     const isPB = bestSingle !== null && eff === bestSingle;
                     return (
-                      <tr key={s.id} className="hover:bg-white/45 transition-colors">
+                      <tr key={s.id} className="cr-row-hover transition-colors">
                         <td className="py-3 px-5 font-mono font-semibold text-[#64748B] tabular-nums">
                           {solves.length - idx}
                         </td>

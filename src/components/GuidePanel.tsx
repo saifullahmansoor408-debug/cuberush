@@ -35,7 +35,7 @@ export function GuidePanel({
         </div>
         <div className="clay-inset h-3 rounded-full overflow-hidden mt-2.5 p-0.5">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-[#FFC152] to-[#F59418] transition-all duration-200"
+            className="h-full rounded-full cr-fill-amber transition-all duration-200"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -52,7 +52,7 @@ export function GuidePanel({
               type="button"
               onClick={() => onSelectStep(idx)}
               className={`flex items-center justify-between gap-3 py-2.5 px-3 rounded-2xl text-left transition-all cursor-pointer ${
-                active ? 'clay-card-active' : 'hover:bg-white/60 text-[#334155]'
+                active ? 'clay-card-active' : 'cr-row-hover text-[#334155]'
               }`}
             >
               <div className="flex items-center gap-3 min-w-0">

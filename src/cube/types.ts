@@ -3,13 +3,13 @@ import logoMarkUrl from '../assets/logo-mark.png';
 export type FaceKey = 'U' | 'D' | 'F' | 'B' | 'R' | 'L';
 
 /**
- * Standard WCA speedcubing orientation (Yellow top, White bottom, Green front):
- * U (+Y): Y (Yellow)
- * D (-Y): W (White)
- * F (+Z): G (Green)
- * B (-Z): B (Blue)
- * R (+X): R (Red)
- * L (-X): O (Orange)
+ * CubeRush orientation (White top, Yellow bottom, Red front, Blue left):
+ * U (+Y): W (White)
+ * D (-Y): Y (Yellow)
+ * F (+Z): R (Red)
+ * B (-Z): O (Orange)
+ * R (+X): G (Green)
+ * L (-X): B (Blue)
  */
 export type PaintedColor = 'W' | 'Y' | 'G' | 'B' | 'R' | 'O';
 export type CubeColor = PaintedColor | 'BLANK';
@@ -134,12 +134,12 @@ export const COLOR_NAME: Record<CubeColor, string> = {
 };
 
 export const FACE_DEFAULT_COLOR: Record<FaceKey, PaintedColor> = {
-  U: 'Y',
-  D: 'W',
-  F: 'G',
-  B: 'B',
-  R: 'R',
-  L: 'O',
+  U: 'W',
+  D: 'Y',
+  F: 'R',
+  B: 'O',
+  R: 'G',
+  L: 'B',
 };
 
 export const FACE_NORMAL: Record<FaceKey, Vec3> = {

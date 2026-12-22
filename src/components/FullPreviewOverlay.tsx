@@ -88,7 +88,7 @@ export function SingleRowAlgStrip({
             onJumpToStep ? 'cursor-pointer hover:bg-[#FFF5E2]' : ''
           } ${
             isActive
-              ? 'bg-gradient-to-b from-[#FFC152] to-[#F59418] text-[#3A1F00] shadow-sm'
+              ? 'cr-chip-active'
               : isDone
               ? 'text-[#94A3B8] line-through'
               : isNext
@@ -206,7 +206,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
     return (
       <>
         {/* Top-center: F' U' R' L' */}
-        <div className="pointer-events-none absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-xl bg-white/55 border border-white/75 shadow-sm">
+        <div className="pointer-events-none absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-xl cr-glass-bar-soft shadow-sm">
           {PLAY_TOP_MOVES.map((mv) => (
             <button
               key={mv}
@@ -221,7 +221,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
         </div>
 
         {/* Bottom-center: F U R L */}
-        <div className="pointer-events-none absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-xl bg-white/55 border border-white/75 shadow-sm">
+        <div className="pointer-events-none absolute bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-xl cr-glass-bar-soft shadow-sm">
           {PLAY_BOTTOM_MOVES.map((mv) => (
             <button
               key={mv}
@@ -236,7 +236,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
         </div>
 
         {/* Left edge strip: D, M, B */}
-        <div className="pointer-events-none absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-10 flex flex-col gap-1 p-1 rounded-xl bg-white/45 border border-white/70 shadow-sm">
+        <div className="pointer-events-none absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-10 flex flex-col gap-1 p-1 rounded-xl cr-glass-bar-soft shadow-sm">
           {PLAY_LEFT_MOVES.map((mv) => (
             <button
               key={mv}
@@ -251,7 +251,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
         </div>
 
         {/* Right edge strip: D', M', B' */}
-        <div className="pointer-events-none absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-10 flex flex-col gap-1 p-1 rounded-xl bg-white/45 border border-white/70 shadow-sm">
+        <div className="pointer-events-none absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-10 flex flex-col gap-1 p-1 rounded-xl cr-glass-bar-soft shadow-sm">
           {PLAY_RIGHT_MOVES.map((mv) => (
             <button
               key={mv}
@@ -292,7 +292,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           </div>
 
           {/* Bottom compact Play Solution bar with all options */}
-          <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+          <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
             <button
               type="button"
               onClick={props.onSolveJumpToStart}
@@ -382,7 +382,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
             </div>
           </div>
 
-          <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+          <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 p-1 rounded-2xl cr-glass-bar shadow-md">
             <button
               type="button"
               onClick={props.onSolve}
@@ -424,7 +424,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           </div>
         </div>
 
-        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
           {SOLVER_PALETTE.map((c) => {
             const selected = props.activePaintColor === c;
             return (
@@ -437,7 +437,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
                 className={`pointer-events-auto relative w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center transition-transform cursor-pointer ${
                   selected
                     ? 'scale-110 ring-2 ring-[#F59418] bg-[#FFF4DF] shadow-sm'
-                    : 'bg-white/70 hover:scale-105'
+                    : 'cr-pattern-item hover:scale-105'
                 }`}
               >
                 <span
@@ -478,26 +478,19 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
 
   /* ---------------- PATTERNS TAB ---------------- */
   if (activeTab === 'patterns' && props.selectedPattern) {
-    const moves = props.selectedPattern.alg ? parseAlgorithm(props.selectedPattern.alg) : [];
-    const hasAlg = moves.length > 0;
+    const moves = parseAlgorithm(props.selectedPattern.alg);
     return (
       <>
         <div className="pointer-events-none absolute top-14 sm:top-4 left-3 right-3 sm:left-32 sm:right-16 z-10 flex justify-center">
-          {hasAlg ? (
-            <SingleRowAlgStrip
-              moves={moves}
-              currentIdx={props.patternShowingFinal ? 0 : props.patternStepIdx}
-              activeIdx={props.patternShowingFinal ? null : props.patternActiveIdx}
-              onJumpToStep={props.onPatternJumpToStep}
-            />
-          ) : (
-            <div className="clay-card-sm px-2.5 py-1 rounded-xl text-[11px] font-bold text-[#1F2937] whitespace-nowrap truncate max-w-[200px]">
-              {props.selectedPattern.name}
-            </div>
-          )}
+          <SingleRowAlgStrip
+            moves={moves}
+            currentIdx={props.patternShowingFinal ? 0 : props.patternStepIdx}
+            activeIdx={props.patternShowingFinal ? null : props.patternActiveIdx}
+            onJumpToStep={props.onPatternJumpToStep}
+          />
         </div>
 
-        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
           <button
             type="button"
             onClick={props.onPatternReplay}
@@ -507,60 +500,56 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
-          {hasAlg && (
-            <>
-              <button
-                type="button"
-                onClick={props.onPatternStepBack}
-                disabled={!props.patternShowingFinal && props.patternStepIdx <= 0}
-                className="clay-btn pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer disabled:opacity-40"
-                aria-label="Previous pattern move"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={props.onPatternStartPause}
-                className="clay-btn-primary pointer-events-auto flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap"
-              >
-                {props.patternPlaying ? (
-                  <Pause className="w-3.5 h-3.5" />
-                ) : (
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                )}
-                <span>{props.patternPlaying ? 'Pause' : 'Play'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={props.onPatternStepForward}
-                disabled={!props.patternShowingFinal && props.patternStepIdx >= moves.length}
-                className="clay-btn pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer disabled:opacity-40"
-                aria-label="Next pattern move"
-              >
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={props.onPatternShowFinal}
-                className={`pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer ${
-                  props.patternShowingFinal ? 'clay-btn-primary' : 'clay-btn'
-                }`}
-                title="Show final pattern"
-                aria-label="Show final pattern"
-              >
-                <Eye className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => props.onChangePatternSpeed(nextSpeed(props.patternSpeed))}
-                className="clay-btn pointer-events-auto px-2 py-1.5 rounded-xl font-mono text-[10.5px] font-bold text-[#B45A00] cursor-pointer tabular-nums"
-                title="Change playback speed"
-                aria-label="Change pattern speed"
-              >
-                {formatSpeed(props.patternSpeed)}
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            onClick={props.onPatternStepBack}
+            disabled={!props.patternShowingFinal && props.patternStepIdx <= 0}
+            className="clay-btn pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer disabled:opacity-40"
+            aria-label="Previous pattern move"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={props.onPatternStartPause}
+            className="clay-btn-primary pointer-events-auto flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap"
+          >
+            {props.patternPlaying ? (
+              <Pause className="w-3.5 h-3.5" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current" />
+            )}
+            <span>{props.patternPlaying ? 'Pause' : 'Play'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={props.onPatternStepForward}
+            disabled={!props.patternShowingFinal && props.patternStepIdx >= moves.length}
+            className="clay-btn pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer disabled:opacity-40"
+            aria-label="Next pattern move"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={props.onPatternShowFinal}
+            className={`pointer-events-auto p-1.5 sm:p-2 rounded-xl cursor-pointer ${
+              props.patternShowingFinal ? 'clay-btn-primary' : 'clay-btn'
+            }`}
+            title="Show final pattern"
+            aria-label="Show final pattern"
+          >
+            <Eye className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onChangePatternSpeed(nextSpeed(props.patternSpeed))}
+            className="clay-btn pointer-events-auto px-2 py-1.5 rounded-xl font-mono text-[10.5px] font-bold text-[#B45A00] cursor-pointer tabular-nums"
+            title="Change playback speed"
+            aria-label="Change pattern speed"
+          >
+            {formatSpeed(props.patternSpeed)}
+          </button>
         </div>
       </>
     );
@@ -582,7 +571,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           />
         </div>
 
-        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
           <button
             type="button"
             onClick={props.onPracticeReset}
@@ -655,7 +644,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           </div>
         </div>
 
-        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
           <button
             type="button"
             disabled={lessonIdx <= 0}
@@ -721,7 +710,7 @@ export function FullPreviewOverlay(props: FullPreviewOverlayProps) {
           )}
         </div>
 
-        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl bg-white/65 border border-white/80 shadow-md">
+        <div className="pointer-events-none absolute bottom-14 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-2xl cr-glass-bar shadow-md">
           <button
             type="button"
             disabled={props.guideIdx <= 0}
