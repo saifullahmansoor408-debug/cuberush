@@ -88,8 +88,7 @@ export interface DailyIdeasResponse {
 }
 
 const DAILY_IDEAS_STORAGE_KEY = 'cuberush_daily_ai_ideas_v1';
-const FALLBACK_BACKEND_API_ORIGIN =
-  'https://ais-pre-uxxhlff3e435eybn3gefev-576480860395.asia-east1.run.app';
+const FALLBACK_BACKEND_API_ORIGIN = 'https://cuberush.ai.studio';
 
 function isStaticHostedFrontend(): boolean {
   if (typeof window === 'undefined') return false;
