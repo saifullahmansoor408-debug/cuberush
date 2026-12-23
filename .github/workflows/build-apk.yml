@@ -31,9 +31,46 @@ jobs:
           mkdir -p android-app/app/src/main/assets/www
           cp -r html-css-js/* android-app/app/src/main/assets/www/
 
+      - name: Restore optional persistent debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            echo "Restored persistent debug.keystore from GitHub secret."
+          else
+            echo "No ANDROID_DEBUG_KEYSTORE_BASE64 secret set; Gradle will generate a debug.keystore for this build."
+          fi
+
       - name: Build Debug APK
         working-directory: android-app
         run: gradle assembleDebug --no-daemon
+
+      - name: Print APK SHA-1 & SHA-256 for Firebase Google Sign-In
+        run: |
+          APK_PATH="android-app/app/build/outputs/apk/debug/app-debug.apk"
+          if [ -f "$APK_PATH" ]; then
+            CERT_INFO=$(keytool -printcert -jarfile "$APK_PATH" 2>/dev/null || true)
+            SHA1=$(echo "$CERT_INFO" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' \r')
+            SHA256=$(echo "$CERT_INFO" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' \r')
+            if [ -z "$SHA1" ] && [ -f "$HOME/.android/debug.keystore" ]; then
+              CERT_INFO=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android 2>/dev/null || true)
+              SHA1=$(echo "$CERT_INFO" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' \r')
+              SHA256=$(echo "$CERT_INFO" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' \r')
+            fi
+            echo "$CERT_INFO"
+            {
+              echo "### CubeRush Debug APK Signing Fingerprints"
+              echo "- **Package name:** \`com.cuberush.app.debug\`"
+              echo "- **SHA-1:** \`${SHA1:-unavailable}\`"
+              echo "- **SHA-256:** \`${SHA256:-unavailable}\`"
+              echo ""
+              echo "Add this package name + SHA-1 in Firebase Console (**gen-lang-client-0512543173** → Project settings → Add Android app) to enable the native device Google account picker."
+              echo ""
+              echo "_Tip: Save your debug.keystore as the \`ANDROID_DEBUG_KEYSTORE_BASE64\` GitHub secret so the SHA-1 never changes across builds._"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload CubeRush APK
         uses: actions/upload-artifact@v4
