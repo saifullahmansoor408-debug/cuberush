@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cuberush-static-v18';
+const CACHE_NAME = 'cuberush-static-v19';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,7 +7,7 @@ const APP_SHELL = [
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './assets/index-BYmBynZb.css',
-  './assets/index-CCVsBQRI.js',
+  './assets/index-CWXWmhMS.js',
   './assets/solver.worker-Dih4usqv.js',
   './assets/logo-mark-9FqJegpK.png',
 ];

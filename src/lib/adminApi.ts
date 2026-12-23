@@ -88,15 +88,27 @@ export interface DailyIdeasResponse {
 }
 
 const DAILY_IDEAS_STORAGE_KEY = 'cuberush_daily_ai_ideas_v1';
-const FALLBACK_ANDROID_API_ORIGIN =
-  'https://ais-pre-wqk3t67qyzkgoyn4iq5h5y-1031459196677.asia-northeast1.run.app';
+const FALLBACK_BACKEND_API_ORIGIN =
+  'https://ais-pre-uxxhlff3e435eybn3gefev-576480860395.asia-east1.run.app';
+
+function isStaticHostedFrontend(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return (
+    host === 'appassets.androidplatform.net' ||
+    host === 'cuberush.wuaze.com' ||
+    host.endsWith('.wuaze.com') ||
+    host.endsWith('.infinityfreeapp.com') ||
+    host.endsWith('.github.io')
+  );
+}
 
 function resolveAiEndpoint(apiPath: string): { url: string; crossOrigin: boolean } {
-  if (typeof window !== 'undefined' && window.location.hostname === 'appassets.androidplatform.net') {
+  if (isStaticHostedFrontend()) {
     const customBase = (
       (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.[
         'VITE_API_BASE_URL'
-      ] || FALLBACK_ANDROID_API_ORIGIN
+      ] || FALLBACK_BACKEND_API_ORIGIN
     ).replace(/\/+$/, '');
     return { url: `${customBase}${apiPath}`, crossOrigin: true };
   }

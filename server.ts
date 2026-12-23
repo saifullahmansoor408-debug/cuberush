@@ -832,12 +832,18 @@ app.use((req, res, next) => {
   }
 });
 
-// Allow Android APK WebView (appassets.androidplatform.net) & active app origin on Bearer-auth /api/ai routes
+const ALLOWED_CROSS_ORIGIN_AI_ORIGINS = new Set([
+  'https://appassets.androidplatform.net',
+  'https://cuberush.wuaze.com',
+  'http://cuberush.wuaze.com',
+]);
+
+// Allow Android APK WebView & hosted static CubeRush web bundle on Bearer-auth /api/ai routes
 app.use('/api/ai', (req, res, next) => {
   const origin = req.headers.origin;
   if (
     typeof origin === 'string' &&
-    (origin === 'https://appassets.androidplatform.net' || isAllowedRequestOrigin(origin))
+    (ALLOWED_CROSS_ORIGIN_AI_ORIGINS.has(origin) || isAllowedRequestOrigin(origin))
   ) {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
