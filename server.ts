@@ -1763,6 +1763,15 @@ app.post('/api/publish/:provider', requireAdmin, async (req: AuthedRequest, res:
 
 async function startServer() {
   const port = Number(process.env['PORT'] || 3000);
+  const legalDir = process.env['NODE_ENV'] === 'production' ? path.resolve('dist') : path.resolve('public');
+
+  app.get(['/privacy-policy', '/privacy-policy.html', '/privacy'], (_req, res) => {
+    res.sendFile(path.join(legalDir, 'privacy-policy.html'));
+  });
+  app.get(['/terms-of-service', '/terms-of-service.html', '/terms'], (_req, res) => {
+    res.sendFile(path.join(legalDir, 'terms-of-service.html'));
+  });
+
   if (process.env['NODE_ENV'] !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
