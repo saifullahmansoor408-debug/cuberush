@@ -42,6 +42,7 @@ export default defineConfig(() => {
         'three',
         'three/addons/controls/OrbitControls.js',
         'three/addons/environments/RoomEnvironment.js',
+        'three/addons/geometries/RoundedBoxGeometry.js',
         'cubejs',
         'firebase/app',
         'firebase/auth',

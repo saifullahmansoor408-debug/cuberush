@@ -72,23 +72,39 @@ function drawVectorFacetMark(
   ctx.restore();
 }
 
+/** Pure luminous stickerless speedcube palette matched to the CubeRush logo */
+export const SPEEDCUBE_FACE_HEX: Record<CubeColor, string> = {
+  W: '#FFFFFF',
+  Y: '#FFD900',
+  G: '#00BE4E',
+  B: '#0D6EFF',
+  R: '#EE151E',
+  O: '#FF7000',
+  BLANK: '#F2F6FC',
+};
+
+function drawCleanFaceBase(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  color: CubeColor
+) {
+  ctx.clearRect(0, 0, size, size);
+  ctx.fillStyle = SPEEDCUBE_FACE_HEX[color] || COLOR_HEX[color];
+  ctx.fillRect(0, 0, size, size);
+}
+
 function paintCenterCap(
   ctx: CanvasRenderingContext2D,
   size: number,
   color: CubeColor,
   logoImg: HTMLImageElement | null
 ) {
-  const baseHex = COLOR_HEX[color];
-  ctx.clearRect(0, 0, size, size);
-
-  // Clean, solid flat sticker color matching adjacent tiles
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, size, size);
+  drawCleanFaceBase(ctx, size, color);
 
   const cx = size / 2;
   const cy = size / 2;
   const isWhite = color === 'W';
-  const medR = size * 0.35;
+  const medR = size * 0.275;
 
   if (!isWhite) {
     ctx.save();
@@ -96,23 +112,23 @@ function paintCenterCap(
     ctx.arc(cx, cy, medR, 0, Math.PI * 2);
     ctx.fillStyle = '#FFFFFF';
     ctx.fill();
-    ctx.lineWidth = size * 0.014;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
+    ctx.lineWidth = size * 0.008;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
     ctx.stroke();
     ctx.restore();
   } else {
     ctx.save();
     ctx.beginPath();
     ctx.arc(cx, cy, medR * 1.04, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
-    ctx.lineWidth = size * 0.012;
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.16)';
+    ctx.lineWidth = size * 0.008;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Draw the CubeRush logo cleanly centered inside the white circle
+  // Draw the CubeRush logo cleanly centered inside the flush circular medallion
   if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
-    const maxBox = isWhite ? size * 0.58 : medR * 1.48;
+    const maxBox = isWhite ? size * 0.48 : medR * 1.44;
     const natW = logoImg.naturalWidth;
     const natH = logoImg.naturalHeight;
     const scale = Math.min(maxBox / natW, maxBox / natH);
@@ -120,7 +136,7 @@ function paintCenterCap(
     const drawH = natH * scale;
     ctx.drawImage(logoImg, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
   } else {
-    drawVectorFacetMark(ctx, cx, cy, medR * 0.56, '#1E293B', '#F59E0B');
+    drawVectorFacetMark(ctx, cx, cy, medR * 0.54, '#1E293B', '#F59E0B');
   }
 }
 

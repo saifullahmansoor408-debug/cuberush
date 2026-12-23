@@ -7,8 +7,9 @@
 
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
-    <!-- Android 11+ package visibility to detect installed YouTube, Facebook & Instagram apps -->
+    <!-- Android 11+ package visibility to detect Play Services & installed YouTube, Facebook & Instagram apps -->
     <queries>
+        <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.facebook.katana" />
         <package android:name="com.instagram.android" />

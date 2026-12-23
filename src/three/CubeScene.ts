@@ -3,7 +3,6 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { parseMove } from '../cube/notation';
 import {
-  COLOR_HEX,
   type CubeColor,
   type CubeFinish,
   type FingerTrickStep,
@@ -17,13 +16,18 @@ import {
   createCarbonTexture,
   createCenterLogoTextures,
   createContactShadowTexture,
+  SPEEDCUBE_FACE_HEX,
   type CenterTextureSet,
 } from './proceduralTextures';
+import {
+  CUBIE_BODY_SIZE,
+  CUBIE_CELL,
+  createStickerlessFaceGeometries,
+  type FaceKey,
+} from './stickerlessCubie';
 
-const CELL = 1.012;
-const BODY_SIZE = 0.968;
-const TILE_SIZE = 0.835;
-const TILE_DEPTH = 0.012;
+const CELL = CUBIE_CELL;
+const BODY_SIZE = CUBIE_BODY_SIZE;
 
 // Reusable scratch math objects (zero GC in render loop)
 const _v1 = new THREE.Vector3();
@@ -35,63 +39,6 @@ const _camRight = new THREE.Vector3();
 const _camUp = new THREE.Vector3();
 const _hitNormal = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
-
-function createRoundedSquareShape(size: number, radius: number): THREE.Shape {
-  const s = new THREE.Shape();
-  const h = size / 2;
-  const r = Math.min(radius, h * 0.45);
-  s.moveTo(-h + r, -h);
-  s.lineTo(h - r, -h);
-  s.quadraticCurveTo(h, -h, h, -h + r);
-  s.lineTo(h, h - r);
-  s.quadraticCurveTo(h, h, h - r, h);
-  s.lineTo(-h + r, h);
-  s.quadraticCurveTo(-h, h, -h, h - r);
-  s.lineTo(-h, -h + r);
-  s.quadraticCurveTo(-h, -h, -h + r, -h);
-  return s;
-}
-
-function createRoundedCubieGeometry(): THREE.ExtrudeGeometry {
-  const bevel = 0.085;
-  const innerSize = BODY_SIZE - bevel * 2;
-  const shape = createRoundedSquareShape(innerSize, 0.09);
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: innerSize,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 5,
-  });
-  geo.center();
-  return geo;
-}
-
-/** Clean, simple flat rounded-square sticker tile */
-function createStickerTileGeometry(): THREE.ExtrudeGeometry {
-  const bevel = 0.01;
-  const shape = createRoundedSquareShape(TILE_SIZE - bevel * 2, 0.12);
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: TILE_DEPTH,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 1,
-    curveSegments: 5,
-  });
-  geo.center();
-
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  const half = TILE_SIZE / 2;
-  for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, (pos.getX(i) + half) / TILE_SIZE, (pos.getY(i) + half) / TILE_SIZE);
-  }
-  uv.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
 
 /** Helical spring TubeGeometry for internal speedcube spider core */
 function createSpringGeometry(): THREE.TubeGeometry {
@@ -406,7 +353,7 @@ export class CubeScene {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = envTex;
-      this.scene.environmentIntensity = 0.22;
+      this.scene.environmentIntensity = 0.26;
       this.disposables.push(envTex);
       pmrem.dispose();
     } catch {
@@ -464,17 +411,17 @@ export class CubeScene {
   };
 
   private setupLighting() {
-    // Pure neutral white/slate hemisphere fill so colors stay true to their exact hex
-    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0x9aa8bc, 0.62);
+    // Clean, bright neutral studio bounce so all faces look crisp and joyful
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xcad6e8, 0.78);
     this.scene.add(this.hemiLight);
 
-    // Clean neutral key light from upper-right
+    // Primary studio softbox from upper-right for silky curved bevel speculars
     const isMobileShadow =
       typeof navigator !== 'undefined' &&
       (navigator.maxTouchPoints > 0 || window.innerWidth < 900);
     const shadowSize = isMobileShadow ? 512 : 1024;
-    this.keyLight = new THREE.DirectionalLight(0xffffff, 0.96);
-    this.keyLight.position.set(7.5, 9.8, 5.2);
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 1.32);
+    this.keyLight.position.set(6.5, 10.5, 6.2);
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.keyLight.shadow.camera.near = 2;
@@ -488,14 +435,14 @@ export class CubeScene {
     this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
 
-    // Gentle neutral rim light for clean silhouette separation
-    this.rimLight = new THREE.DirectionalLight(0xeef4ff, 0.36);
-    this.rimLight.position.set(-7.5, 4.8, -6.8);
+    // Crisp cool rim light to carve sleek rounded silhouettes
+    this.rimLight = new THREE.DirectionalLight(0xf0f6ff, 0.56);
+    this.rimLight.position.set(-7.2, 5.2, -6.5);
     this.scene.add(this.rimLight);
 
-    // Clean neutral under-fill so lower faces stay bright and color-accurate
-    const fillBottom = new THREE.DirectionalLight(0xffffff, 0.28);
-    fillBottom.position.set(-4.5, -5.5, 4);
+    // Soft front-under fill so lower faces stay vivid and true
+    const fillBottom = new THREE.DirectionalLight(0xffffff, 0.4);
+    fillBottom.position.set(-3.5, -5.0, 5.0);
     this.scene.add(fillBottom);
   }
 
@@ -526,44 +473,48 @@ export class CubeScene {
     this.centerTexSet = createCenterLogoTextures(maxAniso);
     this.disposables.push(this.carbonTex);
 
-    // Clean deep matte-black cubie plastic frame matching classic sticker-on-black look
+    // Refined satin gunmetal-slate internal chassis (clean grooves without harsh black cracks)
     this.bodyMat = new THREE.MeshPhysicalMaterial({
-      color: 0x161920,
-      roughness: 0.62,
-      metalness: 0.04,
+      color: 0x252d3d,
+      roughness: 0.48,
+      metalness: 0.14,
       clearcoat: 0.0,
       sheen: 0.0,
     });
     this.disposables.push(this.bodyMat);
 
+    // Pure luminous flush stickerless polymer colors — silky rounded-bevel shading, zero muddy borders
     for (const c of PAINTED_COLORS) {
       this.tileMats[c] = new THREE.MeshPhysicalMaterial({
-        color: COLOR_HEX[c],
-        roughness: 0.48,
+        color: SPEEDCUBE_FACE_HEX[c],
+        roughness: 0.28,
         metalness: 0.0,
-        clearcoat: 0.0,
-        reflectivity: 0.16,
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.2,
+        reflectivity: 0.42,
         sheen: 0.0,
       });
       this.centerTileMats[c] = new THREE.MeshPhysicalMaterial({
         map: this.centerTexSet.textures[c],
         color: 0xffffff,
-        roughness: 0.48,
+        roughness: 0.28,
         metalness: 0.0,
-        clearcoat: 0.0,
-        reflectivity: 0.16,
+        clearcoat: 0.34,
+        clearcoatRoughness: 0.2,
+        reflectivity: 0.42,
         sheen: 0.0,
       });
       this.disposables.push(this.tileMats[c], this.centerTileMats[c]);
     }
 
-    // Crisp white sticker material for unpainted Solver pieces
+    // Crisp porcelain off-white blank faces for unpainted Solver cube
     this.tileMats.BLANK = new THREE.MeshPhysicalMaterial({
-      color: 0xf2f5fc,
-      roughness: 0.56,
+      color: SPEEDCUBE_FACE_HEX.BLANK,
+      roughness: 0.36,
       metalness: 0.0,
-      clearcoat: 0.0,
-      reflectivity: 0.14,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.28,
+      reflectivity: 0.28,
       sheen: 0.0,
     });
     this.disposables.push(this.tileMats.BLANK);
@@ -629,15 +580,23 @@ export class CubeScene {
   }
 
   private buildCube() {
-    const bodyGeo = createRoundedCubieGeometry();
-    const tileGeo = createStickerTileGeometry();
+    const faceGeos = createStickerlessFaceGeometries(BODY_SIZE);
     const magGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.032, 12);
     const magMat = new THREE.MeshStandardMaterial({
       color: 0xd4dde8,
       metalness: 0.96,
       roughness: 0.14,
     });
-    this.disposables.push(bodyGeo, tileGeo, magGeo, magMat);
+    this.disposables.push(
+      faceGeos.px,
+      faceGeos.nx,
+      faceGeos.py,
+      faceGeos.ny,
+      faceGeos.pz,
+      faceGeos.nz,
+      magGeo,
+      magMat
+    );
 
     // Simplified invisible proxy cube strictly for ultra-fast slice raycasting
     const proxySize = CELL * 3;
@@ -647,23 +606,27 @@ export class CubeScene {
     this.cubeRoot.add(this.proxyCube);
     this.disposables.push(proxyGeo, proxyMat);
 
-    const tileOffset = BODY_SIZE / 2 + 0.004;
-
-    const addSticker = (
+    const addColoredFace = (
       entry: CubieEntry,
+      faceKey: FaceKey,
       normal: THREE.Vector3,
       color: PaintedColor,
       isCenterCap: boolean
     ) => {
       const mat = isCenterCap ? this.centerTileMats[color] : this.tileMats[color];
-      const mesh = new THREE.Mesh(tileGeo, mat);
-      mesh.position.copy(normal).multiplyScalar(tileOffset);
-      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+      const mesh = new THREE.Mesh(faceGeos[faceKey], mat);
       mesh.castShadow = !this.isSoftwareGl;
-      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = false;
       mesh.userData = { cubie: entry, localNormal: normal.clone(), color };
       entry.group.add(mesh);
       entry.stickers.push({ mesh, localNormal: normal.clone(), isCenterCap });
+    };
+
+    const addInternalFace = (group: THREE.Group, faceKey: FaceKey) => {
+      const mesh = new THREE.Mesh(faceGeos[faceKey], this.bodyMat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      group.add(mesh);
     };
 
     for (let x = -1; x <= 1; x++) {
@@ -674,12 +637,7 @@ export class CubeScene {
           const group = new THREE.Group();
           group.position.set(x * CELL, y * CELL, z * CELL);
 
-          const body = new THREE.Mesh(bodyGeo, this.bodyMat);
-          body.castShadow = !this.isSoftwareGl;
-          body.receiveShadow = !this.isSoftwareGl;
-          group.add(body);
-
-          // Tiny neodymium magnets tucked on inner mating faces (visible when exploded!)
+          // Tiny neodymium magnets tucked on inner mating faces (visible when blasted!)
           const nonZero = (x !== 0 ? 1 : 0) + (y !== 0 ? 1 : 0) + (z !== 0 ? 1 : 0);
           if (nonZero >= 2) {
             if (x !== 0) {
@@ -704,12 +662,25 @@ export class CubeScene {
             stickers: [],
           };
 
-          if (y === 1) addSticker(entry, new THREE.Vector3(0, 1, 0), 'Y', isCenter);
-          if (y === -1) addSticker(entry, new THREE.Vector3(0, -1, 0), 'W', isCenter);
-          if (z === 1) addSticker(entry, new THREE.Vector3(0, 0, 1), 'G', isCenter);
-          if (z === -1) addSticker(entry, new THREE.Vector3(0, 0, -1), 'B', isCenter);
-          if (x === 1) addSticker(entry, new THREE.Vector3(1, 0, 0), 'R', isCenter);
-          if (x === -1) addSticker(entry, new THREE.Vector3(-1, 0, 0), 'O', isCenter);
+          // Build all 6 bit-exact rounded face shells: outer faces are directly colored pieces,
+          // inward-facing hidden sides use the dark graphite internal plastic core.
+          if (y === 1) addColoredFace(entry, 'py', new THREE.Vector3(0, 1, 0), 'Y', isCenter);
+          else addInternalFace(group, 'py');
+
+          if (y === -1) addColoredFace(entry, 'ny', new THREE.Vector3(0, -1, 0), 'W', isCenter);
+          else addInternalFace(group, 'ny');
+
+          if (z === 1) addColoredFace(entry, 'pz', new THREE.Vector3(0, 0, 1), 'G', isCenter);
+          else addInternalFace(group, 'pz');
+
+          if (z === -1) addColoredFace(entry, 'nz', new THREE.Vector3(0, 0, -1), 'B', isCenter);
+          else addInternalFace(group, 'nz');
+
+          if (x === 1) addColoredFace(entry, 'px', new THREE.Vector3(1, 0, 0), 'R', isCenter);
+          else addInternalFace(group, 'px');
+
+          if (x === -1) addColoredFace(entry, 'nx', new THREE.Vector3(-1, 0, 0), 'O', isCenter);
+          else addInternalFace(group, 'nx');
 
           this.cubies.push(entry);
           this.cubeRoot.add(group);
@@ -1541,12 +1512,12 @@ export class CubeScene {
     if (this.blastCageMat) {
       this.blastCageMat.color.setHex(isDark ? 0x94a3b8 : 0x64748b);
     }
-    this.hemiLight.groundColor.setHex(isDark ? 0x1a1e28 : 0x9aa8bc);
-    this.hemiLight.intensity = isDark ? 0.52 : 0.62;
-    this.keyLight.intensity = isDark ? 1.12 : 0.96;
-    this.rimLight.intensity = isDark ? 0.44 : 0.36;
-    this.scene.environmentIntensity = isDark ? 0.2 : 0.22;
-    this.renderer.toneMappingExposure = isDark ? 0.98 : 0.96;
+    this.hemiLight.groundColor.setHex(isDark ? 0x262e3e : 0xcad6e8);
+    this.hemiLight.intensity = isDark ? 0.66 : 0.78;
+    this.keyLight.intensity = isDark ? 1.36 : 1.32;
+    this.rimLight.intensity = isDark ? 0.62 : 0.56;
+    this.scene.environmentIntensity = isDark ? 0.24 : 0.26;
+    this.renderer.toneMappingExposure = isDark ? 1.04 : 1.02;
   }
 
   public setFinish(finish: CubeFinish) {
@@ -1557,25 +1528,26 @@ export class CubeScene {
       const m2 = this.centerTileMats[c];
       for (const m of [m1, m2]) {
         if (finish === 'uv-gloss') {
-          m.roughness = 0.48;
+          m.roughness = 0.28;
+          m.metalness = 0.0;
+          m.clearcoat = 0.34;
+          m.clearcoatRoughness = 0.2;
+          m.reflectivity = 0.42;
+          m.sheen = 0.0;
+          m.bumpMap = null;
+        } else if (finish === 'matte') {
+          m.roughness = 0.64;
           m.metalness = 0.0;
           m.clearcoat = 0.0;
           m.reflectivity = 0.16;
           m.sheen = 0.0;
           m.bumpMap = null;
-        } else if (finish === 'matte') {
-          m.roughness = 0.68;
-          m.metalness = 0.0;
-          m.clearcoat = 0.0;
-          m.reflectivity = 0.12;
-          m.sheen = 0.0;
-          m.bumpMap = null;
         } else {
-          m.roughness = 0.44;
-          m.metalness = 0.12;
-          m.clearcoat = 0.12;
-          m.clearcoatRoughness = 0.42;
-          m.reflectivity = 0.25;
+          m.roughness = 0.38;
+          m.metalness = 0.14;
+          m.clearcoat = 0.26;
+          m.clearcoatRoughness = 0.28;
+          m.reflectivity = 0.34;
           m.sheen = 0.0;
           m.bumpMap = this.carbonTex;
           m.bumpScale = 0.012;
@@ -1583,8 +1555,8 @@ export class CubeScene {
         m.needsUpdate = true;
       }
     }
-    this.bodyMat.roughness = finish === 'carbon' ? 0.45 : 0.62;
-    this.bodyMat.metalness = finish === 'carbon' ? 0.18 : 0.04;
+    this.bodyMat.roughness = finish === 'carbon' ? 0.4 : 0.48;
+    this.bodyMat.metalness = finish === 'carbon' ? 0.22 : 0.14;
   }
 
   public setSpeed(speed: number) {

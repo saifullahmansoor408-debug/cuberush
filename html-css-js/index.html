@@ -63,7 +63,7 @@
         height: 260px;
         top: 16%;
         left: calc(50% - 210px);
-        background: rgba(245, 148, 24, 0.32);
+        background: rgba(230, 0, 0, 0.2);
         animation: crOrbFloat 4.2s ease-in-out infinite;
       }
       .cr-orb-2 {
@@ -71,7 +71,7 @@
         height: 240px;
         bottom: 18%;
         right: calc(50% - 200px);
-        background: rgba(22, 104, 232, 0.2);
+        background: rgba(0, 114, 245, 0.22);
         animation: crOrbFloat 4.8s ease-in-out infinite reverse;
       }
 
@@ -98,23 +98,20 @@
         position: absolute;
         width: 82px;
         height: 82px;
-        padding: 5px;
+        padding: 2.5px;
         box-sizing: border-box;
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         grid-template-rows: repeat(3, 1fr);
-        gap: 4px;
-        background: #141923;
-        border-radius: 13px;
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+        gap: 2.5px;
+        background: #f4f7fc;
+        border-radius: 10px;
+        box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
         backface-visibility: hidden;
       }
 
       .cr-sticker {
-        border-radius: 4.5px;
-        box-shadow:
-          inset 0 2px 3px rgba(255, 255, 255, 0.45),
-          inset 0 -2px 3px rgba(0, 0, 0, 0.16);
+        border-radius: 5px;
       }
 
       .cr-f-front  { transform: translateZ(41px); }
@@ -124,12 +121,13 @@
       .cr-f-top    { transform: rotateX(90deg) translateZ(41px); }
       .cr-f-bottom { transform: rotateX(-90deg) translateZ(41px); }
 
-      .cr-g { background: linear-gradient(145deg, #00b856, #008a3f); }
-      .cr-b { background: linear-gradient(145deg, #2b7fff, #1458cc); }
-      .cr-r { background: linear-gradient(145deg, #ef2424, #c20000); }
-      .cr-o { background: linear-gradient(145deg, #ff8524, #e65400); }
-      .cr-y { background: linear-gradient(145deg, #ffe234, #f5bd00); }
-      .cr-w { background: linear-gradient(145deg, #ffffff, #e5eaf3); }
+      /* Exact CubeRush logo palette */
+      .cr-g { background: linear-gradient(145deg, #65e812, #38b800); }
+      .cr-b { background: linear-gradient(145deg, #1b8bff, #0058d6); }
+      .cr-r { background: linear-gradient(145deg, #f51d1d, #c80000); }
+      .cr-o { background: linear-gradient(145deg, #ff7e1a, #e65100); }
+      .cr-y { background: linear-gradient(145deg, #ffe338, #f2b700); }
+      .cr-w { background: linear-gradient(145deg, #ffffff, #e6ecf5); box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.28); }
 
       .cr-shadow {
         position: absolute;
@@ -235,7 +233,7 @@
       }
     </style>
 
-    <script type="module" crossorigin src="./assets/index-czcOQ-tu.js"></script>
+    <script type="module" crossorigin src="./assets/index-CerVhVAi.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-BYmBynZb.css" />
   </head>
   <body class="bg-[#E7ECF5] text-[#1F2937] antialiased selection:bg-[#F59E0B]/30 selection:text-[#FDE68A]">
@@ -246,35 +244,41 @@
 
       <div class="cr-stage">
         <div class="cr-cube" aria-hidden="true">
+          <!-- Front face: CubeRush signature Red ("C" side) -->
           <div class="cr-face cr-f-front">
-            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-g"></span>
-            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-r"></span>
-            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-g"></span>
+            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span>
+            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span>
+            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span>
           </div>
+          <!-- Back face: CubeRush Logo Lime Green -->
           <div class="cr-face cr-f-back">
-            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-b"></span>
-            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-w"></span>
-            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-b"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span><span class="cr-sticker cr-g"></span>
           </div>
+          <!-- Right face: CubeRush signature Electric Blue ("R" side) -->
           <div class="cr-face cr-f-right">
-            <span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-y"></span>
-            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-r"></span>
-            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-b"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-b"></span>
           </div>
+          <!-- Left face: CubeRush Logo Orange -->
           <div class="cr-face cr-f-left">
-            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-o"></span>
-            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-y"></span>
-            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span>
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span>
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span>
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span><span class="cr-sticker cr-o"></span>
           </div>
+          <!-- Top face: Exact 3x3 mosaic from the CubeRush logo (White center) -->
           <div class="cr-face cr-f-top">
-            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
-            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
-            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-b"></span><span class="cr-sticker cr-r"></span><span class="cr-sticker cr-g"></span>
+            <span class="cr-sticker cr-o"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-g"></span><span class="cr-sticker cr-b"></span><span class="cr-sticker cr-o"></span>
           </div>
+          <!-- Bottom face: CubeRush Logo Yellow -->
           <div class="cr-face cr-f-bottom">
-            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
-            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
-            <span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span><span class="cr-sticker cr-w"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
+            <span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span><span class="cr-sticker cr-y"></span>
           </div>
         </div>
         <div class="cr-shadow"></div>

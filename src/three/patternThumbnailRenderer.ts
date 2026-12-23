@@ -1,13 +1,20 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { applyMovesToStickers, createSolvedStickers, getStickerColorAt } from '../cube/cubeEngine';
-import { COLOR_HEX, type PaintedColor, type Vec3 } from '../cube/types';
+import { type PaintedColor, type Vec3 } from '../cube/types';
+import { SPEEDCUBE_FACE_HEX } from './proceduralTextures';
+import {
+  CUBIE_BODY_SIZE,
+  CUBIE_CELL,
+  createStickerlessFaceGeometries,
+  FACE_SPECS,
+} from './stickerlessCubie';
 
 const THUMB_DB_NAME = 'cuberush_thumb_cache';
-const THUMB_STORE_NAME = 'pattern_3d_v3';
+const THUMB_STORE_NAME = 'pattern_3d_v6';
 const THUMB_SIZE = 176;
-const CELL = 1.012;
-const BODY_SIZE = 0.968;
-const TILE_SIZE = 0.835;
+const CELL = CUBIE_CELL;
+const BODY_SIZE = CUBIE_BODY_SIZE;
 
 const PAINTED_COLORS: PaintedColor[] = ['W', 'Y', 'G', 'B', 'R', 'O'];
 
@@ -24,27 +31,11 @@ interface StickerSlot {
   mesh: THREE.Mesh;
 }
 
-function createRoundedSquareShape(size: number, radius: number): THREE.Shape {
-  const s = new THREE.Shape();
-  const h = size / 2;
-  const r = Math.min(radius, h * 0.45);
-  s.moveTo(-h + r, -h);
-  s.lineTo(h - r, -h);
-  s.quadraticCurveTo(h, -h, h, -h + r);
-  s.lineTo(h, h - r);
-  s.quadraticCurveTo(h, h, h - r, h);
-  s.lineTo(-h + r, h);
-  s.quadraticCurveTo(-h, h, -h, h - r);
-  s.lineTo(-h, -h + r);
-  s.quadraticCurveTo(-h, -h, -h + r, -h);
-  return s;
-}
-
 function openThumbDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(THUMB_DB_NAME, 1);
+      const req = indexedDB.open(THUMB_DB_NAME, 3);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(THUMB_STORE_NAME)) {
@@ -70,8 +61,8 @@ class PatternThumbnailRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene: THREE.Scene | null = null;
   private camera: THREE.PerspectiveCamera | null = null;
-  private tileMats: Record<PaintedColor, THREE.MeshStandardMaterial> | null = null;
-  private blankMat: THREE.MeshStandardMaterial | null = null;
+  private tileMats: Record<PaintedColor, THREE.MeshPhysicalMaterial> | null = null;
+  private blankMat: THREE.MeshPhysicalMaterial | null = null;
   private stickerSlots: StickerSlot[] = [];
   private webglDisabled = false;
 
@@ -166,84 +157,66 @@ class PatternThumbnailRenderer {
       renderer.setSize(THUMB_SIZE, THUMB_SIZE, false);
 
       const scene = new THREE.Scene();
+      try {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        scene.environment = envTex;
+        scene.environmentIntensity = 0.26;
+        pmrem.dispose();
+      } catch {
+        scene.environment = null;
+      }
+
       const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
       // Strictly 2-side view: White Top (+Y) & Red Front (+Z)
       camera.position.set(0, 4.35, 6.45);
       camera.lookAt(0, -0.05, 0);
 
-      const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 0.78);
+      const hemi = new THREE.HemisphereLight(0xffffff, 0xcad6e8, 0.86);
       scene.add(hemi);
 
-      const keyLight = new THREE.DirectionalLight(0xffffff, 1.05);
-      keyLight.position.set(5.5, 9.2, 6.2);
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.32);
+      keyLight.position.set(5.5, 9.6, 6.4);
       scene.add(keyLight);
 
-      const rimLight = new THREE.DirectionalLight(0xeef4ff, 0.36);
-      rimLight.position.set(-5.5, 4.2, -5.0);
+      const rimLight = new THREE.DirectionalLight(0xf0f6ff, 0.54);
+      rimLight.position.set(-5.8, 4.8, -5.2);
       scene.add(rimLight);
 
-      const fillBottom = new THREE.DirectionalLight(0xffffff, 0.25);
-      fillBottom.position.set(0, -5.0, 4.0);
+      const fillBottom = new THREE.DirectionalLight(0xffffff, 0.36);
+      fillBottom.position.set(0, -5.0, 4.5);
       scene.add(fillBottom);
 
-      const bevel = 0.08;
-      const innerSize = BODY_SIZE - bevel * 2;
-      const bodyGeo = new THREE.ExtrudeGeometry(createRoundedSquareShape(innerSize, 0.08), {
-        depth: innerSize,
-        bevelEnabled: true,
-        bevelThickness: bevel,
-        bevelSize: bevel,
-        bevelSegments: 2,
-        curveSegments: 4,
-      });
-      bodyGeo.center();
-
-      const tileBevel = 0.01;
-      const tileGeo = new THREE.ExtrudeGeometry(
-        createRoundedSquareShape(TILE_SIZE - tileBevel * 2, 0.11),
-        {
-          depth: 0.012,
-          bevelEnabled: true,
-          bevelThickness: tileBevel,
-          bevelSize: tileBevel,
-          bevelSegments: 1,
-          curveSegments: 4,
-        }
-      );
-      tileGeo.center();
+      const faceGeos = createStickerlessFaceGeometries(BODY_SIZE);
 
       const bodyMat = new THREE.MeshStandardMaterial({
-        color: 0x161920,
-        roughness: 0.56,
-        metalness: 0.06,
+        color: 0x252d3d,
+        roughness: 0.48,
+        metalness: 0.14,
       });
 
-      const tileMats = {} as Record<PaintedColor, THREE.MeshStandardMaterial>;
+      const tileMats = {} as Record<PaintedColor, THREE.MeshPhysicalMaterial>;
       for (const c of PAINTED_COLORS) {
-        tileMats[c] = new THREE.MeshStandardMaterial({
-          color: COLOR_HEX[c],
-          roughness: 0.36,
-          metalness: 0.02,
+        tileMats[c] = new THREE.MeshPhysicalMaterial({
+          color: SPEEDCUBE_FACE_HEX[c],
+          roughness: 0.28,
+          metalness: 0.0,
+          clearcoat: 0.34,
+          clearcoatRoughness: 0.2,
+          reflectivity: 0.42,
         });
       }
-      const blankMat = new THREE.MeshStandardMaterial({
-        color: 0xf2f5fc,
-        roughness: 0.5,
-        metalness: 0,
+      const blankMat = new THREE.MeshPhysicalMaterial({
+        color: SPEEDCUBE_FACE_HEX.BLANK,
+        roughness: 0.36,
+        metalness: 0.0,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.28,
+        reflectivity: 0.28,
       });
 
       const root = new THREE.Group();
-      const tileOffset = BODY_SIZE / 2 + 0.004;
       const slots: StickerSlot[] = [];
-
-      const faces: Array<{ key: 'x' | 'y' | 'z'; val: number; normal: Vec3 }> = [
-        { key: 'y', val: 1, normal: { x: 0, y: 1, z: 0 } },
-        { key: 'z', val: 1, normal: { x: 0, y: 0, z: 1 } },
-        { key: 'x', val: 1, normal: { x: 1, y: 0, z: 0 } },
-        { key: 'x', val: -1, normal: { x: -1, y: 0, z: 0 } },
-        { key: 'y', val: -1, normal: { x: 0, y: -1, z: 0 } },
-        { key: 'z', val: -1, normal: { x: 0, y: 0, z: -1 } },
-      ];
 
       for (let x = -1; x <= 1; x++) {
         for (let y = -1; y <= 1; y++) {
@@ -251,21 +224,24 @@ class PatternThumbnailRenderer {
             if (x === 0 && y === 0 && z === 0) continue;
             const cubie = new THREE.Group();
             cubie.position.set(x * CELL, y * CELL, z * CELL);
-            cubie.add(new THREE.Mesh(bodyGeo, bodyMat));
 
-            for (const f of faces) {
-              const coord = f.key === 'x' ? x : f.key === 'y' ? y : z;
-              if (coord !== f.val) continue;
-              const nVec = new THREE.Vector3(f.normal.x, f.normal.y, f.normal.z);
-              const sticker = new THREE.Mesh(tileGeo, tileMats.W);
-              sticker.position.copy(nVec).multiplyScalar(tileOffset);
-              sticker.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nVec);
-              cubie.add(sticker);
-              slots.push({
-                pos: { x, y, z },
-                normal: f.normal,
-                mesh: sticker,
-              });
+            for (const spec of FACE_SPECS) {
+              const coord = spec.coordIndex === 0 ? x : spec.coordIndex === 1 ? y : z;
+              if (coord === spec.coordSign) {
+                const faceMesh = new THREE.Mesh(faceGeos[spec.key], tileMats.W);
+                cubie.add(faceMesh);
+                slots.push({
+                  pos: { x, y, z },
+                  normal: {
+                    x: spec.normal[0],
+                    y: spec.normal[1],
+                    z: spec.normal[2],
+                  },
+                  mesh: faceMesh,
+                });
+              } else {
+                cubie.add(new THREE.Mesh(faceGeos[spec.key], bodyMat));
+              }
             }
             root.add(cubie);
           }
